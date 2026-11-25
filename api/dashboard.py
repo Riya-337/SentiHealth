@@ -34,7 +34,7 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # t
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-# Load .env so TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID are available for DualNotifier
+# Load .env so TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID are available for TelegramNotifier
 try:
     from dotenv import load_dotenv as _load_dotenv
     _load_dotenv(os.path.join(_PROJECT_ROOT, ".env"))

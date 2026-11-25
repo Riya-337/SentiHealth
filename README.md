@@ -194,13 +194,12 @@ SentiHealth/
 ├── notifications/  console, SMTP and Telegram alerting
 ├── evaluation/     measured results (Markdown reports and raw JSON)
 ├── attack_scripts/ attack simulations for end-to-end testing
-├── demos/          standalone demonstrations
 ├── scripts/        setup, dataset download, backups, recovery, monitoring
 ├── tests/          pytest suite
 ├── config/         thresholds, policies, roster (secrets are created at first run)
 ├── models/         model manifest and decision policy (trained models are not committed)
 ├── deploy/         Dockerfiles
-└── docs/           research note, theory (proofs), related work; archive/ holds the first version's design documents
+└── docs/           research note, theory (proofs), related work
 ```
 
 ---

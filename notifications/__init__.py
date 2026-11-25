@@ -6,9 +6,6 @@ Available backends (set "backend" in config/notifier.json):
                   Alerts go to server console + logs/alert_queue.jsonl.
                   Authorization challenges resolved via the admin dashboard.
   "telegram"    — TelegramNotifier: legacy; requires TELEGRAM_BOT_TOKEN env var.
-  "dual"        — DualNotifier: Telegram push to phone + SSHA dashboard/file IPC.
-                  Best of both: instant phone alerts AND in-dashboard challenge flow.
-                  Requires TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID env vars.
   "console"     — ConsoleNotifier: stdout only; useful for unit tests.
 
 Usage (anywhere in the project):
@@ -48,9 +45,6 @@ def _build() -> "Notifier":
 
     if backend == "sentinel":
         return _build_sentinel(config.get("sentinel", {}))
-
-    if backend == "dual":
-        return _build_dual(config.get("telegram", {}))
 
     # Any unknown value (including old "aegis" or "local_smtp") → SSHA
     if backend not in ("console",):
@@ -111,25 +105,4 @@ def _build_telegram(cfg: dict) -> "Notifier":
     from .telegram import TelegramNotifier
     logger.info("[Notifier] TelegramNotifier active")
     return TelegramNotifier(token, chat_id)
-
-
-def _build_dual(cfg: dict) -> "Notifier":
-    """Build DualNotifier: Telegram for push alerts + SentinelNotifier for dashboard IPC."""
-    _check_zero_cloud_guard("dual")
-    token = os.environ.get(cfg.get("bot_token_env", "TELEGRAM_BOT_TOKEN"), "").strip()
-    chat_id = os.environ.get(cfg.get("chat_id_env", "TELEGRAM_CHAT_ID"), "").strip()
-
-    sentinel = _build_sentinel({})
-
-    if not token or not chat_id:
-        logger.warning(
-            "[Notifier] Dual mode: Telegram credentials missing — running Sentinel-only"
-        )
-        return sentinel
-
-    from .telegram import TelegramNotifier
-    from .dual_notifier import DualNotifier
-    telegram = TelegramNotifier(token, chat_id)
-    logger.info("[Notifier] DualNotifier active (Telegram + SSE)")
-    return DualNotifier(telegram, sentinel)
 
