@@ -375,3 +375,18 @@ def test_ledger_card_reports_a_replica_mismatch(client):
     json.dump(chain + [dict(chain[-1], block_index=len(chain))], open(shr.AUDIT_CHAIN_REPLICA, "w"))
     body = c.get("/api/status", headers=h).get_json()
     assert body["blockchain_status"] == "COMPROMISED" and "Replica" in body["blockchain_detail"]
+
+
+def test_a_simulation_cannot_start_twice_while_running(client, monkeypatch):
+    import subprocess
+    c, d = client
+    h = {"Authorization": f"Bearer {_admin_token(c, d)}"}
+
+    class Running:
+        def poll(self):
+            return None                                   # still running
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: Running())
+    monkeypatch.setattr(d, "_running_sims", {})
+    assert c.post("/api/admin/simulate/brute_force", json={}, headers=h).status_code == 200
+    assert c.post("/api/admin/simulate/brute_force", json={}, headers=h).status_code == 409

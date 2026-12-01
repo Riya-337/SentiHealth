@@ -372,12 +372,16 @@ export function ModelHealthCard() {
     const id = setInterval(load, 30000);
     return () => clearInterval(id);
   }, []);
+  const [running, setRunning] = useState<Record<string, boolean>>({});
   const simulate = async (name: string) => {
     if (isDemoMode()) return toast.info("Demo mode: simulations are disabled.");
     setSim(name);
     const r = await apiJson(`/api/admin/simulate/${name}`, {});
     setSim(null);
-    r.ok ? toast.success(`Started ${name} simulation. Watch the triage queue.`) : toast.error(r.data.message || "Failed.");
+    if (!r.ok) return toast.error(r.data.message || "Failed.");
+    toast.success(`Started ${name} simulation (about 75 s). Watch the triage queue.`);
+    setRunning((m) => ({ ...m, [name]: true }));
+    setTimeout(() => setRunning((m) => ({ ...m, [name]: false })), 80_000);   // the backend refuses a second run meanwhile
   };
   const tone = (s: string) => (s === "ok" ? "text-green-400" : s === "watch" ? "text-amber-400" : s === "drift" ? "text-red-400" : "text-muted-foreground");
   return (
@@ -411,8 +415,8 @@ export function ModelHealthCard() {
             <div className="text-muted-foreground">Run a bundled attack simulation against this installation (the sentinel must run with SENTIHEALTH_TEST_MODE=1).</div>
             <div className="mt-2 flex flex-wrap gap-2">
               {["brute_force", "exfiltration", "ddos", "port_scan"].map((n) => (
-                <button key={n} type="button" disabled={sim !== null} onClick={() => simulate(n)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11.5px] hover:bg-muted disabled:opacity-50">
-                  <Play className="h-3 w-3" /> {n.replace("_", " ")}
+                <button key={n} type="button" disabled={sim !== null || !!running[n]} onClick={() => simulate(n)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11.5px] hover:bg-muted disabled:opacity-50">
+                  <Play className="h-3 w-3" /> {n.replace("_", " ")}{running[n] ? " · running…" : ""}
                 </button>
               ))}
             </div>

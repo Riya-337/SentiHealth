@@ -1575,6 +1575,7 @@ def api_research():
 
 
 _SIMULATIONS = {"brute_force", "ddos", "exfiltration", "port_scan"}
+_running_sims: dict = {}   # name -> Popen; one run of each simulation at a time
 
 
 @app.route("/api/admin/simulate/<name>", methods=["POST"])
@@ -1589,8 +1590,11 @@ def api_simulate(name: str):
     script = _p("attack_scripts", f"{name}.py")
     if not os.path.exists(script):
         return jsonify({"success": False, "message": "simulator script missing"}), 404
+    running = _running_sims.get(name)
+    if running is not None and running.poll() is None:
+        return jsonify({"success": False, "message": f"{name} is already running (about 75 s per run); wait for it to finish."}), 409
     try:
-        subprocess.Popen([sys.executable, script], cwd=_PROJECT_ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _running_sims[name] = subprocess.Popen([sys.executable, script], cwd=_PROJECT_ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as exc:
         return jsonify({"success": False, "message": str(exc)}), 500
     _audit_admin("tabletop_simulation", {"simulation": name})
