@@ -287,3 +287,21 @@ def test_research_summary_needs_auth_and_matches_report(client):
     assert round(100 * xgb["per_role"]["legit_deceived"], 2) == 1.01
     assert xgb["per_role"]["roles_above_alpha"] == [0, 145]
     assert round(100 * xgb["per_role"]["malicious_deceived"], 2) == 66.32
+
+
+def test_concurrent_chain_appends_keep_replica_in_sync(monkeypatch, tmp_path):
+    import threading
+    import self_healing_responder as shr
+    monkeypatch.setattr(shr, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(shr, "AUDIT_CHAIN", str(tmp_path / "chain.json"))
+    monkeypatch.setattr(shr, "AUDIT_CHAIN_REPLICA", str(tmp_path / "replica.json"))
+    shr._bootstrap_chain()
+    threads = [threading.Thread(target=shr.append_admin_block, args=("incident_report", {"n": i}, "admin")) for i in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    primary, replica = (json.load(open(tmp_path / n)) for n in ("chain.json", "replica.json"))
+    assert len(primary) == len(replica) == 21          # genesis + 20, none lost
+    assert [b["entry_hash"] for b in primary] == [b["entry_hash"] for b in replica]
+    assert shr.verify_chain_integrity()

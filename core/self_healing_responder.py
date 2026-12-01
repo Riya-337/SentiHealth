@@ -6,6 +6,8 @@ import hashlib
 import shutil
 import threading
 import time
+import fcntl
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 # Ensure project root is on sys.path for sibling module imports.
@@ -77,6 +79,19 @@ def _block_hmac(entry: dict, secret: bytes) -> str:
     """Compute HMAC-SHA256 over block content (excludes entry_hash and block_hmac)."""
     payload = {k: v for k, v in entry.items() if k not in ('entry_hash', 'block_hmac')}
     return _hmac.new(secret, json.dumps(payload, sort_keys=True).encode(), hashlib.sha256).hexdigest()
+
+
+@contextmanager
+def _chain_lock():
+    """Serialise chain appends across threads and processes: the dashboard and the sentinel both
+    append, and two unlocked read-modify-writes lose a block in one file (primary != replica)."""
+    # shortcut: fcntl is POSIX-only, fine for macOS/Linux/Docker; use msvcrt.locking if Windows is ever needed
+    with open(AUDIT_CHAIN + ".lock", "a") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lf, fcntl.LOCK_UN)
 
 
 def _write_chain_atomic(chain: list, path: str = None):
@@ -467,12 +482,16 @@ def respond(
             result = {"status": "ERROR"}
 
     # --- Append block with HMAC signature, block_index, and atomic write ---
-    entry["block_index"] = len(chain)              # sequence number for gap detection
-    entry_str = json.dumps(entry, sort_keys=True)   # sign BEFORE adding hash / hmac
-    entry["entry_hash"] = hashlib.sha256((prev_hash + entry_str).encode()).hexdigest()
-    entry["block_hmac"]  = _block_hmac(entry, SESSION_SECRET)  # content auth signature
-    chain.append(entry)
-    _write_chain_atomic(chain)  # atomic: no partial-write corruption
+    with _chain_lock():
+        with open(AUDIT_CHAIN, 'r') as f:
+            chain = json.load(f)                        # re-read: another writer may have appended meanwhile
+        prev_hash = entry["prev_hash"] = chain[-1]['entry_hash']
+        entry["block_index"] = len(chain)              # sequence number for gap detection
+        entry_str = json.dumps(entry, sort_keys=True)   # sign BEFORE adding hash / hmac
+        entry["entry_hash"] = hashlib.sha256((prev_hash + entry_str).encode()).hexdigest()
+        entry["block_hmac"]  = _block_hmac(entry, SESSION_SECRET)  # content auth signature
+        chain.append(entry)
+        _write_chain_atomic(chain)  # atomic: no partial-write corruption
 
     return result
 
@@ -486,11 +505,9 @@ def append_admin_block(action: str, payload: dict, operator: str) -> dict:
     if not os.path.exists(AUDIT_CHAIN) and not os.path.exists(AUDIT_CHAIN_REPLICA):
         _bootstrap_chain()
     ts = datetime.now(timezone.utc).isoformat()
-    written = None
-    for path in (AUDIT_CHAIN, AUDIT_CHAIN_REPLICA):
-        if not os.path.exists(path):
-            continue
-        with open(path, 'r') as f:
+    with _chain_lock():
+        # One append, written to both files: _write_chain_atomic(chain) replicates to the replica itself.
+        with open(AUDIT_CHAIN if os.path.exists(AUDIT_CHAIN) else AUDIT_CHAIN_REPLICA, 'r') as f:
             chain = json.load(f)
         prev_hash = chain[-1]['entry_hash']
         entry = {
@@ -506,6 +523,5 @@ def append_admin_block(action: str, payload: dict, operator: str) -> dict:
         entry["entry_hash"] = hashlib.sha256((prev_hash + json.dumps(entry, sort_keys=True)).encode()).hexdigest()
         entry["block_hmac"] = _block_hmac(entry, SESSION_SECRET)
         chain.append(entry)
-        _write_chain_atomic(chain, path)
-        written = entry
-    return written or {}
+        _write_chain_atomic(chain)
+    return entry
