@@ -134,8 +134,48 @@ def list_pending() -> list[dict]:
 def list_stasis() -> list[dict]:
     """
     Return all expired/auto-locked challenges the admin can act on retroactively.
-    Enriches each entry with IP, tier, score, and whether the IP is still blocked,
-    falling back to threat_log timestamp-matching when challenge metadata is absent.
+    Enriches each entry with IP, tier, score, and whether the IP is still blocked. Challenges created
+    before the responder passed metadata carry no IP; they are listed with ip "" rather than a guess
+    (matching by timestamp attached one IP to every challenge raised in the same minute).
+    """
+    from _paths import BLOCKED_IPS
+
+    # ── currently blocked IPs ──────────────────────────────────────────────
+    blocked_ips: set[str] = set()
+    try:
+        if os.path.exists(BLOCKED_IPS):
+            with open(BLOCKED_IPS, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line:
+                        entry = json.loads(line)
+                        ip = entry.get("ip", "")
+                        if ip:
+                            blocked_ips.add(ip)
+    except Exception:
+        pass
+
+    data = _read_challenges()
+    result = []
+    for iid, ch in data.items():
+        if ch.get("status") == "pending":
+            result.append({
+                "incident_id": iid,
+                "timestamp": ch.get("timestamp", ""),
+                "prompt_summary": (ch.get("prompt") or ""),
+                "resolved": False,
+                "timeout_sec": ch.get("timeout_sec", 90),
+                "metadata": ch.get("metadata", {}),
+            })
+    return result
+
+
+def list_stasis() -> list[dict]:
+    """
+    Return all expired/auto-locked challenges the admin can act on retroactively.
+    Enriches each entry with IP, tier, score, and whether the IP is still blocked. Challenges created
+    before the responder passed metadata carry no IP; they are listed with ip "" rather than a guess
+    (matching by timestamp attached one IP to every challenge raised in the same minute).
     """
     from _paths import THREAT_LOG, BLOCKED_IPS
 
@@ -182,16 +222,6 @@ def list_stasis() -> list[dict]:
         tier  = meta.get("tier", "High")
         score = meta.get("score")
         reason = meta.get("reason", "")
-
-        # Fallback: find matching auto-locked entry by timestamp proximity
-        if not ip:
-            ch_ts_key = ch.get("timestamp", "")[:16]
-            fallback = auto_locked_by_ts.get(ch_ts_key)
-            if fallback:
-                ip    = fallback.get("ip", "")
-                tier  = fallback.get("tier", tier)
-                if fallback.get("raw_score") is not None:
-                    score = fallback.get("raw_score")
 
         result.append({
             "incident_id":       iid,

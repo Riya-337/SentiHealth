@@ -106,6 +106,7 @@ class LocalSMTPNotifier(Notifier):
         prompt: str | None,
         timeout_sec: int = 90,
         accept_ignore: bool = False,
+        metadata: dict | None = None,   # incident details (ip, tier, score); used by the dashboard backend
     ) -> str:
         """
         Send an authorization request email, then poll the IMAP inbox for a

@@ -159,6 +159,15 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(_paths, "TAMPER_ALERTS", str(tmp_path / "logs" / "tamper_alerts.log"))
     monkeypatch.setattr(_paths, "AUDIT_CHAIN", str(tmp_path / "data" / "audit_chain.json"))
     monkeypatch.setattr(_paths, "AUDIT_CHAIN_REPLICA", str(tmp_path / "data" / "audit_chain_replica.json"))
+    # keep analyst labels, alerts and challenges out of the real logs
+    monkeypatch.setattr(_paths, "RETRAINING_DIR", str(tmp_path / "retraining"))
+    monkeypatch.setattr(_paths, "RETRAINING_QUEUE", str(tmp_path / "retraining" / "retraining_queue.json"))
+    monkeypatch.setattr(_paths, "ALERT_QUEUE", str(tmp_path / "logs" / "alert_queue.jsonl"))
+    monkeypatch.setattr(_paths, "CHALLENGES_FILE", str(tmp_path / "logs" / "ssha_challenges.json"))
+    import notifications.sentinel_notifier as _sn
+    monkeypatch.setattr(_sn, "_ALERT_LOG", str(tmp_path / "logs" / "alert_queue.jsonl"))
+    monkeypatch.setattr(_sn, "_CHALLENGES_FILE", str(tmp_path / "logs" / "ssha_challenges.json"))
+    monkeypatch.setattr(_sn, "LOGS_DIR", str(tmp_path / "logs"))
     import sessions
     monkeypatch.setattr(sessions, "APP_DB", str(tmp_path / "app.db"))
     # Other test modules hold references to these modules, so patch their path globals in place
@@ -321,3 +330,48 @@ def test_admin_login_needs_the_authenticator_and_leaks_no_code(client, capsys):
     wrong = next(x for x in ("000000", "111111") if x != pyotp.TOTP(secret).now())
     assert c.post("/api/auth/verify-otp", json={"username": "admin", "code": wrong}).status_code == 401
     assert c.post("/api/auth/verify-otp", json={"username": "admin", "code": pyotp.TOTP(secret).now()}).status_code == 200
+
+
+def _threat(d, ip, action="auto-locked"):
+    os.makedirs(os.path.dirname(d.THREAT_LOG), exist_ok=True)
+    with open(d.THREAT_LOG, "a") as f:
+        f.write(json.dumps({"ip": ip, "tier": "High", "score": 0.95, "timestamp": "2026-12-01T10:00:00+00:00", "action": action}) + "\n")
+
+
+def test_incident_takes_one_label_and_shows_it(client):
+    c, d = client
+    h = {"Authorization": f"Bearer {_admin_token(c, d)}"}
+    _threat(d, "203.0.113.9")
+    iid = c.get("/api/incidents", headers=h).get_json()["incidents"][0]["id"]
+    assert c.post("/api/review", json={"incident_id": iid, "label": "benign"}, headers=h).status_code == 200
+    assert c.post("/api/review", json={"incident_id": iid, "label": "attack"}, headers=h).status_code == 409
+    assert c.get("/api/incidents", headers=h).get_json()["incidents"][0]["label"] == "benign"
+
+
+def test_stasis_release_needs_mfa_and_uses_the_challenge_ip(client):
+    import pyotp
+    import notifications.sentinel_notifier as sn
+    c, d = client
+    h = {"Authorization": f"Bearer {_admin_token(c, d)}"}
+    _threat(d, "198.51.100.20")
+    with open(d.BLOCKED_IPS, "w") as f:
+        f.write(json.dumps({"ip": "198.51.100.20", "time": "t"}) + "\n")
+    with open(sn._CHALLENGES_FILE, "w") as f:
+        json.dump({"abc123": {"status": "expired", "timestamp": "2026-12-01T10:00:00+00:00", "metadata": {"ip": "198.51.100.20"}}}, f)
+    assert c.get("/api/alerts/stasis", headers=h).get_json()["stasis"][0]["ip"] == "198.51.100.20"
+    assert c.post("/api/alerts/abc123/retroactive", json={"action": "release", "totp_code": "000000"}, headers=h).status_code == 401
+    code = pyotp.TOTP(d.load_users()["admin"]["totp_secret"]).now()
+    r = c.post("/api/alerts/abc123/retroactive", json={"action": "release", "totp_code": code}, headers=h)
+    assert r.status_code == 200 and r.get_json()["removed_from_blocklist"] is True
+    assert json.load(open(d.AUDIT_CHAIN))[-1]["action"] == "release_block"
+
+
+def test_ledger_card_reports_a_replica_mismatch(client):
+    c, d = client
+    h = {"Authorization": f"Bearer {_admin_token(c, d)}"}
+    assert c.get("/api/status", headers=h).get_json()["blockchain_status"] == "INTACT"
+    import self_healing_responder as shr
+    chain = json.load(open(shr.AUDIT_CHAIN_REPLICA))
+    json.dump(chain + [dict(chain[-1], block_index=len(chain))], open(shr.AUDIT_CHAIN_REPLICA, "w"))
+    body = c.get("/api/status", headers=h).get_json()
+    assert body["blockchain_status"] == "COMPROMISED" and "Replica" in body["blockchain_detail"]

@@ -108,6 +108,7 @@ export interface Incident {
   status: string;
   blocked: boolean;
   snoozed: { until: string; reason: string } | null;
+  label?: "benign" | "attack" | null;   // analyst label; labelled incidents leave the queue
   reason: string;
   attack_types: string[];
   shap_url: string;
@@ -128,6 +129,7 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
   const [incidents, setIncidents] = useState<Incident[]>(isDemoMode() ? DEMO_INCIDENTS : []);
   const [cursor, setCursor] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [showReviewed, setShowReviewed] = useState(false);
 
   const refresh = useCallback(async () => {
     if (isDemoMode()) return;
@@ -141,7 +143,14 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
     return () => clearInterval(id);
   }, [refresh]);
 
-  const rows = useMemo(() => (hideLow ? incidents.filter((i) => i.peak_tier !== "Low" || i.status === "pending") : incidents), [incidents, hideLow]);
+  const reviewed = incidents.filter((i) => i.label).length;
+  const rows = useMemo(
+    () =>
+      incidents
+        .filter((i) => !hideLow || i.peak_tier !== "Low" || i.status === "pending")
+        .filter((i) => showReviewed || !i.label),
+    [incidents, hideLow, showReviewed],
+  );
   const current = rows[Math.min(cursor, Math.max(rows.length - 1, 0))];
 
   const act = useCallback(
@@ -157,17 +166,17 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
           type Challenge = { incident_id: string; metadata?: { ip?: string } };
           const { data } = await apiJson<{ pending_challenges: Challenge[] }>("/api/alerts");
           const list: Challenge[] = data.pending_challenges ?? [];
-          const ch = list.find((c: Challenge) => c.metadata?.ip === target.ip) ?? list[0];
-          if (!ch) return toast.error("No pending authorization for this incident.");
+          const ch = list.find((c: Challenge) => c.metadata?.ip === target.ip);   // never another IP's challenge
+          if (!ch) return toast.error("No pending authorization for this IP. It may have timed out: see Admin console, Stasis.");
           const code = askTotp(`${kind === "approve" ? "APPROVE containment + forensics" : "DENY"} for ${target.ip}`);
           if (!code) return;
           const r = await apiJson(`/api/alerts/${ch.incident_id}/respond`, { decision: kind === "approve" ? "YES" : "DENY", totp_code: code });
           r.ok ? toast.success(kind === "approve" ? "Approved: forensic report generating." : "Denied: defensive posture held.") : toast.error(r.data.message || "Failed.");
         } else if (kind === "snooze") {
-          const hours = Number(window.prompt(`Snooze Low/Medium alerts for ${target.ip} for how many hours? (max 72)`, "4"));
-          if (!hours) return;
-          const reason = window.prompt("Reason (recorded in the audit chain):", "");
-          if (!reason) return;
+          const hours = Number(window.prompt(`Mute new Low/Medium alerts from ${target.ip} for how many hours? (max 72; High alerts are never muted)`, "4"));
+          if (!hours || hours <= 0) return toast.info("Snooze cancelled.");
+          const reason = window.prompt("Reason (recorded in the audit chain):", "Known benign activity");
+          if (!reason?.trim()) return toast.info("Snooze cancelled: a reason is required.");
           const r = await apiJson(`/api/entities/${target.ip}/snooze`, { hours, reason });
           r.ok ? toast.success(`Snoozed ${target.ip} for ${hours} h.`) : toast.error(r.data.message || "Failed.");
         } else if (kind === "release") {
@@ -176,9 +185,11 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
           const reason = window.prompt("Reason for releasing (recorded):", "false positive") ?? "";
           const r = await apiJson(`/api/blocked/${target.ip}/release`, { totp_code: code, reason });
           r.ok ? toast.success(`Block on ${target.ip} released.`) : toast.error(r.data.message || "Failed.");
+        } else if ((kind === "benign" || kind === "attack") && target.label) {
+          toast.info(`Already labelled ${target.label}.`);
         } else if (kind === "benign" || kind === "attack") {
           const r = await apiJson("/api/review", { incident_id: target.id, label: kind });
-          r.ok ? toast.success(`Labelled ${kind}: queued for retraining review.`) : toast.error(r.data.message || "Failed.");
+          r.ok ? toast.success(`Labelled ${kind}: moved out of the queue and queued for retraining review.`) : toast.error(r.data.message || "Failed.");
         } else if (kind === "report") {
           const res = await apiFetch(`/api/incidents/${target.id}/report`, { headers: { Authorization: `Bearer ${authToken()}` } });
           if (!res.ok) return toast.error("Report unavailable.");
@@ -230,6 +241,11 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
           Triage queue · {rows.length} incident{rows.length === 1 ? "" : "s"}
+          {reviewed > 0 && (
+            <button type="button" onClick={() => setShowReviewed((v) => !v)} className="ml-2 normal-case tracking-normal text-brand underline">
+              {showReviewed ? "hide" : "show"} {reviewed} reviewed
+            </button>
+          )}
           {pending > 0 && <span className="ml-2 rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-400 ring-1 ring-red-400/30">{pending} awaiting decision</span>}
         </h2>
         <div className="text-[11px] text-muted-foreground">
@@ -254,6 +270,7 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
                 <span className="rounded-md border border-border px-2 py-0.5 text-[10px] uppercase tracking-wider text-muted-foreground">{inc.status}</span>
                 {inc.blocked && <span className="rounded-md bg-red-500/10 px-2 py-0.5 text-[10px] text-red-400">blocked</span>}
                 {inc.snoozed && <span className="rounded-md bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-400" title={inc.snoozed.reason}>snoozed until {inc.snoozed.until.slice(11, 16)}</span>}
+                {inc.label && <span className="rounded-md bg-brand-soft px-2 py-0.5 text-[10px] text-brand">labelled {inc.label}</span>}
                 {inc.attack_types.map((t) => <span key={t} className="text-[10px] text-muted-foreground">sensor: {t}</span>)}
               </div>
               <p className="mt-1 line-clamp-2 text-[12px] text-foreground/80">{inc.reason || "No explanation."}</p>
@@ -267,8 +284,12 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
                   )}
                   {inc.blocked && <Btn onClick={() => act("release", inc)} icon={<Unlock className="h-3.5 w-3.5" />}>Release block (u)</Btn>}
                   <Btn onClick={() => act("snooze", inc)} icon={<BellOff className="h-3.5 w-3.5" />}>Snooze (s)</Btn>
-                  <Btn onClick={() => act("benign", inc)} icon={<ThumbsDown className="h-3.5 w-3.5" />}>Benign (b)</Btn>
-                  <Btn onClick={() => act("attack", inc)} icon={<ThumbsUp className="h-3.5 w-3.5" />}>Confirm attack (a)</Btn>
+                  {!inc.label && (
+                    <>
+                      <Btn onClick={() => act("benign", inc)} icon={<ThumbsDown className="h-3.5 w-3.5" />}>Benign (b)</Btn>
+                      <Btn onClick={() => act("attack", inc)} icon={<ThumbsUp className="h-3.5 w-3.5" />}>Confirm attack (a)</Btn>
+                    </>
+                  )}
                   <Btn onClick={() => act("report", inc)} icon={<FileDown className="h-3.5 w-3.5" />}>Report (r)</Btn>
                 </div>
               )}

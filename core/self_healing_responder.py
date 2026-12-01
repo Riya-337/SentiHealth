@@ -104,19 +104,17 @@ def _write_chain_atomic(chain: list, path: str = None):
         os.replace(tmp, p)  # atomic on POSIX / Windows
 
 
-def _verify_single_chain_file(file_path: str, label: str) -> tuple[bool, list]:
-    """Helper to verify internal integrity of a single audit chain file."""
+def _verify_single_chain_file(file_path: str, label: str) -> tuple[bool, list, str]:
+    """Internal integrity of one chain file: (ok, chain, problem). No side effects."""
     if not os.path.exists(file_path):
-        _integrity_alert(f"{label.upper()} AUDIT CHAIN FILE MISSING/DELETED: {file_path}")
-        return False, []
+        return False, [], f"{label.upper()} AUDIT CHAIN FILE MISSING/DELETED: {file_path}"
     try:
         with open(file_path, 'r') as f:
             chain = json.load(f)
 
         for i, entry in enumerate(chain[1:], 1):
             if entry.get('block_index') is not None and entry['block_index'] != i:
-                _integrity_alert(f"BLOCK INDEX MISMATCH in {label} at position {i}: expected {i}, got {entry.get('block_index')}")
-                return False, []
+                return False, [], f"BLOCK INDEX MISMATCH in {label} at position {i}: expected {i}, got {entry.get('block_index')}"
 
             prev_hash = chain[i - 1]['entry_hash']
             entry_for_hash = {k: v for k, v in entry.items() if k not in ('entry_hash', 'block_hmac')}
@@ -124,19 +122,35 @@ def _verify_single_chain_file(file_path: str, label: str) -> tuple[bool, list]:
                 (prev_hash + json.dumps(entry_for_hash, sort_keys=True)).encode()
             ).hexdigest()
             if entry['entry_hash'] != expected_hash:
-                _integrity_alert(f"HASH CHAIN BROKEN in {label} at block {i}")
-                return False, []
+                return False, [], f"HASH CHAIN BROKEN in {label} at block {i}"
 
             if 'block_hmac' in entry:
                 expected_hmac = _block_hmac(entry, SESSION_SECRET)
                 if not _hmac.compare_digest(entry['block_hmac'], expected_hmac):
-                    _integrity_alert(f"HMAC SIGNATURE INVALID in {label} at block {i}")
-                    return False, []
+                    return False, [], f"HMAC SIGNATURE INVALID in {label} at block {i}"
 
-        return True, chain
+        return True, chain, ""
     except Exception as e:
-        _integrity_alert(f"{label.upper()} CHAIN PARSE ERROR: {e}")
-        return False, []
+        return False, [], f"{label.upper()} CHAIN PARSE ERROR: {e}"
+
+
+def chain_status() -> tuple[bool, str]:
+    """The responder's full check (primary, replica, replication), without alerts: (intact, detail).
+    The dashboard's ledger card shows this, so it says COMPROMISED exactly when responses halt."""
+    if not os.path.exists(AUDIT_CHAIN) and not os.path.exists(AUDIT_CHAIN_REPLICA):
+        return True, "no audit chain yet"
+    p_ok, p_chain, problem = _verify_single_chain_file(AUDIT_CHAIN, "Primary")
+    if not p_ok:
+        return False, problem
+    r_ok, r_chain, problem = _verify_single_chain_file(AUDIT_CHAIN_REPLICA, "Replica")
+    if not r_ok:
+        return False, problem
+    if len(p_chain) != len(r_chain):
+        return False, f"REPLICATION DISCREPANCY: Primary count ({len(p_chain)}) != Replica count ({len(r_chain)})"
+    for i in range(len(p_chain)):
+        if p_chain[i].get('entry_hash') != r_chain[i].get('entry_hash'):
+            return False, f"REPLICATION DISCREPANCY: Entry hash mismatch at block {i}"
+    return True, f"{len(p_chain)} blocks verified, replica in sync"
 
 
 def verify_chain_integrity() -> bool:
@@ -148,29 +162,10 @@ def verify_chain_integrity() -> bool:
     Returns True if intact, False if tampered (triggers HALTED_CORRUPTION).
     Requires explicit operator authorization via scripts/restore_audit_chain.py to restore.
     """
-    if not os.path.exists(AUDIT_CHAIN) and not os.path.exists(AUDIT_CHAIN_REPLICA):
-        return True
-
-    p_ok, p_chain = _verify_single_chain_file(AUDIT_CHAIN, "Primary")
-    if not p_ok:
-        return False
-
-    r_ok, r_chain = _verify_single_chain_file(AUDIT_CHAIN_REPLICA, "Replica")
-    if not r_ok:
-        return False
-
-    # Replication consistency check between Primary and Replica
-    if len(p_chain) != len(r_chain):
-        _integrity_alert(f"REPLICATION DISCREPANCY: Primary count ({len(p_chain)}) != Replica count ({len(r_chain)})")
-        return False
-
-    for i in range(len(p_chain)):
-        if p_chain[i].get('entry_hash') != r_chain[i].get('entry_hash'):
-            _integrity_alert(f"REPLICATION DISCREPANCY: Entry hash mismatch at block {i}")
-            return False
-
-    return True
-
+    ok, detail = chain_status()
+    if not ok:
+        _integrity_alert(detail)
+    return ok
 
 
 def _watchdog():
@@ -385,7 +380,12 @@ def respond(
                 _captured_session_start = live_sentinel.session_start_time
 
                 def handle_high():
-                    reply = get_notifier().request_authorization(None, timeout_sec=90)
+                    reply = get_notifier().request_authorization(
+                        None, timeout_sec=90,
+                        # the dashboard needs the IP to show the right incident and to approve the right challenge
+                        metadata={"ip": ip_address, "tier": "High", "score": round(float(classification["raw_score"]), 4),
+                                  "reason": classification.get("plain_english_explanation", "")},
+                    )
 
                     if reply == "YES":
                         live_sentinel.update_threat_log_action(ip_address, "forensics_generated")

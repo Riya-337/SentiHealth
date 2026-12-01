@@ -990,119 +990,33 @@ def api_retroactive_action(incident_id: str):
     confirm — Admin confirms the auto-lock was correct; IP stays blocked.
               Marks the challenge as reviewed and pushes SSE.
     """
-    from notifications.sentinel_notifier import resolve_challenge, list_stasis
+    from notifications.sentinel_notifier import resolve_challenge, _read_challenges
 
-    body   = request.json or {}
-    action = body.get("action", "").lower().strip()
+    data, err = _json_body({"action": (str, 16, True), "totp_code": (str, 16, True), "reason": (str, 300, False)})
+    if err:
+        return err
+    action = data["action"].lower()
     if action not in ("release", "confirm"):
         return jsonify({"success": False, "message": "action must be 'release' or 'confirm'"}), 400
-
-    # Resolve the challenge first (marks it retroactive so it disappears from queue)
-    decision = "RELEASE" if action == "release" else "CONFIRM_BLOCK"
-    resolved = resolve_challenge(incident_id, decision, allow_expired=True)
-    if not resolved:
-        return jsonify({
-            "success": False,
-            "message": "Stasis challenge not found or already reviewed.",
-        }), 404
-
     admin = request.session.get("username", "unknown")
-
-    # Get enriched item (includes IP resolved from metadata or threat_log fallback)
-    stasis_items = list_stasis()
-    # list_stasis now excludes just-resolved challenge (status changed to "retroactive")
-    # so we re-fetch the raw challenge to get the IP
-    from notifications.sentinel_notifier import _read_challenges
-    ch    = _read_challenges().get(incident_id, {})
-    meta  = ch.get("metadata") or {}
-    ip    = meta.get("ip", "")
-
-    # If metadata didn't have IP, search threat_log by timestamp proximity
-    if not ip:
-        ch_ts = ch.get("timestamp", "")[:16]
-        try:
-            if os.path.exists(THREAT_LOG):
-                with open(THREAT_LOG, "r", encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        entry = json.loads(line)
-                        if entry.get("action") == "auto-locked" and entry.get("timestamp", "")[:16] == ch_ts:
-                            ip = entry.get("ip", "")
-                            break
-        except Exception:
-            pass
+    # same step-up as the triage queue: undoing or confirming a block is a security decision
+    if not _verify_mfa_code(admin, data["totp_code"], load_users().get(admin, {})):
+        return jsonify({"success": False, "message": "Step-up MFA failed."}), 401
+    if not resolve_challenge(incident_id, "RELEASE" if action == "release" else "CONFIRM_BLOCK", allow_expired=True):
+        return jsonify({"success": False, "message": "Stasis challenge not found or already reviewed."}), 404
+    ip = (_read_challenges().get(incident_id, {}).get("metadata") or {}).get("ip", "")
 
     if action == "release":
-        # ── 1. Remove IP from blocked_ips.json ───────────────────────────
-        if ip and os.path.exists(BLOCKED_IPS):
-            try:
-                with open(BLOCKED_IPS, "r", encoding="utf-8") as f:
-                    lines = [l for l in f if l.strip() and json.loads(l).get("ip") != ip]
-                with open(BLOCKED_IPS, "w", encoding="utf-8") as f:
-                    f.writelines(lines)
-            except Exception as exc:
-                pass  # non-fatal — log but don't crash
+        if not ip:
+            return jsonify({"success": False, "message": "This older alert has no IP recorded; release the block from the triage queue."}), 409
+        removed, fw = _release_ip(ip, admin, data.get("reason") or "released from stasis review")
+        _push_sse("stasis_resolved", {"incident_id": incident_id, "action": "released", "ip": ip, "reviewed_by": admin})
+        return jsonify({"success": True, "action": "released", "ip": ip, "incident_id": incident_id, "removed_from_blocklist": removed})
 
-        # ── 2. Update threat_log: mark matching auto-locked entry as admin_released ──
-        if ip and os.path.exists(THREAT_LOG):
-            try:
-                with open(THREAT_LOG, "r", encoding="utf-8") as f:
-                    all_lines = f.readlines()
-                for i in range(len(all_lines) - 1, -1, -1):
-                    if not all_lines[i].strip():
-                        continue
-                    entry = json.loads(all_lines[i])
-                    if entry.get("ip") == ip and entry.get("action") == "auto-locked":
-                        entry["action"]      = "admin_released"
-                        entry["reviewed_by"] = admin
-                        entry["reviewed_at"] = datetime.now(timezone.utc).isoformat()
-                        all_lines[i] = json.dumps(entry) + "\n"
-                        break
-                with open(THREAT_LOG, "w", encoding="utf-8") as f:
-                    f.writelines(all_lines)
-            except Exception:
-                pass
-
-        # ── 3. Generate forensic report ───────────────────────────────────
-        try:
-            report_path = _p("logs", f"forensic_report_{incident_id}_{(ip or 'unknown').replace('.', '_')}.json")
-            forensic = {
-                "incident_id":   incident_id,
-                "ip":            ip or "unknown",
-                "tier":          meta.get("tier", "High"),
-                "score":         meta.get("score"),
-                "reason":        meta.get("reason", ""),
-                "auto_locked_at": ch.get("resolved_at", ""),
-                "released_by":   admin,
-                "released_at":   datetime.now(timezone.utc).isoformat(),
-                "action":        "admin_released",
-            }
-            with open(report_path, "w", encoding="utf-8") as f:
-                json.dump(forensic, f, indent=2)
-        except Exception:
-            pass
-
-        _push_sse("stasis_resolved", {
-            "incident_id": incident_id,
-            "action":      "released",
-            "ip":          ip,
-            "reviewed_by": admin,
-        })
-        _log_to_file(f"[SENTINEL RETROACTIVE] Admin '{admin}' released block on IP {ip} (incident {incident_id[:8]})")
-        return jsonify({"success": True, "action": "released", "ip": ip, "incident_id": incident_id})
-
-    else:  # confirm — keep blocked, just mark reviewed
-        _push_sse("stasis_resolved", {
-            "incident_id": incident_id,
-            "action":      "confirmed_block",
-            "ip":          ip,
-            "reviewed_by": admin,
-        })
-        _log_to_file(f"[SENTINEL RETROACTIVE] Admin '{admin}' confirmed block on IP {ip} (incident {incident_id[:8]})")
-
-        return jsonify({"success": True, "action": "confirmed_block", "ip": ip, "incident_id": incident_id})
+    _audit_admin("confirm_block", {"ip": ip, "incident_id": incident_id})
+    _push_sse("stasis_resolved", {"incident_id": incident_id, "action": "confirmed_block", "ip": ip, "reviewed_by": admin})
+    _log_to_file(f"[SENTINEL RETROACTIVE] Admin '{admin}' confirmed block on IP {ip or 'unknown'} (incident {incident_id[:8]})")
+    return jsonify({"success": True, "action": "confirmed_block", "ip": ip, "incident_id": incident_id})
 
 
 # ---------------------------------------------------------------------------
@@ -1365,44 +1279,21 @@ def get_system_state() -> dict:
         with open(BLOCKED_IPS, "r") as f:
             blocked_count = sum(1 for line in f if line.strip())
 
-    # Three-layer chain verification
-    blockchain_status = "INTACT"
-    if os.path.exists(AUDIT_CHAIN):
-        try:
-            import hmac as _hmac
-            import hashlib as _hl
-            from scoring_matrix import SESSION_SECRET as _secret
-
-            with open(AUDIT_CHAIN, "r") as f:
-                chain = json.load(f)
-            for i, entry in enumerate(chain[1:], 1):
-                if entry.get("block_index") is not None and entry["block_index"] != i:
-                    blockchain_status = "COMPROMISED"
-                    break
-                prev_hash = chain[i - 1]["entry_hash"]
-                e_clean = {k: v for k, v in entry.items() if k not in ("entry_hash", "block_hmac")}
-                expected = _hl.sha256(
-                    (prev_hash + json.dumps(e_clean, sort_keys=True)).encode()
-                ).hexdigest()
-                if entry["entry_hash"] != expected:
-                    blockchain_status = "COMPROMISED"
-                    break
-                if "block_hmac" in entry:
-                    payload = {k: v for k, v in entry.items() if k not in ("entry_hash", "block_hmac")}
-                    exp_hmac = _hmac.new(
-                        _secret, json.dumps(payload, sort_keys=True).encode(), _hl.sha256
-                    ).hexdigest()
-                    if not _hmac.compare_digest(entry["block_hmac"], exp_hmac):
-                        blockchain_status = "COMPROMISED"
-                        break
-        except Exception:
-            blockchain_status = "UNKNOWN"
+    # Same check the responder runs before acting (primary, replica, replication), so the card says
+    # COMPROMISED exactly when automated responses are halted.
+    try:
+        from self_healing_responder import chain_status
+        intact, chain_detail = chain_status()
+        blockchain_status = "INTACT" if intact else "COMPROMISED"
+    except Exception as e:
+        blockchain_status, chain_detail = "UNKNOWN", str(e)
 
     return {
         "status": status,
         "threats": threats,
         "blocked_count": blocked_count,
         "blockchain_status": blockchain_status,
+        "blockchain_detail": chain_detail,
         "total_threat_count": total_threat_count,
         "all_tier_counts": all_tier_counts,
     }
@@ -1433,7 +1324,9 @@ def _audit_admin(action: str, payload: dict) -> None:
 @_require_auth()
 def api_incidents():
     limit = max(1, min(int(request.args.get("limit", 100)), 500))
-    return jsonify({"incidents": build_incidents(load_threats())[:limit], "snoozes": load_snoozes()})
+    labels = _incident_labels()
+    incidents = [dict(i, label=labels.get(i["id"])) for i in build_incidents(load_threats())[:limit]]
+    return jsonify({"incidents": incidents, "snoozes": load_snoozes()})
 
 
 @app.route("/api/incidents/<iid>")
@@ -1494,17 +1387,9 @@ def api_snooze(ip: str):
     return jsonify({"success": True, "snooze": entry})
 
 
-@app.route("/api/blocked/<ip>/release", methods=["POST"])
-@_rate_limit(30)
-@_require_auth(admin_only=True)
-def api_release_block(ip: str):
-    """Undo a block from the dashboard. Step-up MFA, reason recorded, chain block written."""
-    data, err = _json_body({"totp_code": (str, 16, True), "reason": (str, 300, False)})
-    if err:
-        return err
-    admin = request.session.get("username", "admin")
-    if not _verify_mfa_code(admin, data["totp_code"], load_users().get(admin, {})):
-        return jsonify({"success": False, "message": "Step-up MFA failed."}), 401
+def _release_ip(ip: str, admin: str, reason: str) -> tuple[bool, dict]:
+    """Unblock an IP: blocklist entry removed, its latest blocking threat entry marked admin_released,
+    firewall rule removed, audit block written. Shared by the triage queue and the stasis panel."""
     removed = False
     if os.path.exists(BLOCKED_IPS):
         with open(BLOCKED_IPS, "r", encoding="utf-8") as f:
@@ -1541,10 +1426,25 @@ def api_release_block(ip: str):
         if changed:
             with open(THREAT_LOG, "w", encoding="utf-8") as f:
                 f.writelines(all_lines)
-    fw = _Firewall().unblock_ip(ip, reason=f"released by {admin}: {data.get('reason', '')}")
-    _audit_admin("release_block", {"ip": ip, "reason": data.get("reason", ""), "firewall": fw.get("detail", "")})
+    fw = _Firewall().unblock_ip(ip, reason=f"released by {admin}: {reason}")
+    _audit_admin("release_block", {"ip": ip, "reason": reason, "firewall": fw.get("detail", "")})
     _push_sse("block_released", {"ip": ip, "by": admin})
-    _log_to_file(f"[RELEASE] '{admin}' released block on {ip}: {data.get('reason', '')}")
+    _log_to_file(f"[RELEASE] '{admin}' released block on {ip}: {reason}")
+    return removed, fw
+
+
+@app.route("/api/blocked/<ip>/release", methods=["POST"])
+@_rate_limit(30)
+@_require_auth(admin_only=True)
+def api_release_block(ip: str):
+    """Undo a block from the dashboard. Step-up MFA, reason recorded, chain block written."""
+    data, err = _json_body({"totp_code": (str, 16, True), "reason": (str, 300, False)})
+    if err:
+        return err
+    admin = request.session.get("username", "admin")
+    if not _verify_mfa_code(admin, data["totp_code"], load_users().get(admin, {})):
+        return jsonify({"success": False, "message": "Step-up MFA failed."}), 401
+    removed, fw = _release_ip(ip, admin, data.get("reason", ""))
     return jsonify({"success": True, "ip": ip, "removed_from_blocklist": removed, "firewall": fw})
 
 
@@ -1560,6 +1460,15 @@ def api_reveal():
     return jsonify({"success": True})
 
 
+def _incident_labels() -> dict:
+    """incident id -> analyst label, from the retraining queue (one label per incident)."""
+    try:
+        with open(_RETRAINING_QUEUE) as f:
+            return {e.get("incident_id"): e.get("label") for e in json.load(f) if e.get("incident_id")}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
 @app.route("/api/review", methods=["POST"])
 @_rate_limit(30)
 @_require_auth(admin_only=True)
@@ -1573,6 +1482,9 @@ def api_review():
     inc = incident_by_id(data["incident_id"])
     if not inc:
         return jsonify({"success": False, "message": "Incident not found."}), 404
+    done = _incident_labels().get(inc["id"])
+    if done:
+        return jsonify({"success": False, "message": f"Already labelled '{done}'."}), 409
     peak = next((e for e in load_threats() if e.get("ip") == inc["ip"] and e.get("timestamp") == inc.get("peak_timestamp")), {})
     entry = {
         "source": "dashboard", "incident_id": inc["id"], "ip": inc["ip"], "label": data["label"],

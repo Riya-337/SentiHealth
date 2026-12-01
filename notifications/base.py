@@ -20,6 +20,7 @@ class Notifier(ABC):
         prompt: str | None,
         timeout_sec: int = 90,
         accept_ignore: bool = False,
+        metadata: dict | None = None,   # incident details (ip, tier, score); used by the dashboard backend
     ) -> str:
         """
         Send prompt (if not None) then block until an admin responds or timeout.

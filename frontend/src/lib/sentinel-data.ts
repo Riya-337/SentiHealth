@@ -57,6 +57,7 @@ export interface MLMetricRow {
 export interface SentinelSnapshot {
   status: SystemStatus;
   ledger: "INTACT" | "COMPROMISED";
+  ledgerDetail?: string;   // what the chain check found (api: blockchain_detail)
   totalBlockedIPs: number;
   recent: ThreatEvent[];
   feed: ThreatEvent[];
@@ -168,6 +169,7 @@ function buildSnapshotFromEvents(
 function buildSnapshot(apiData: {
   status: string;
   blockchain_status: string;
+  blockchain_detail?: string;
   blocked_count: number;
   total_threat_count?: number;
   all_tier_counts?: { High: number; Medium: number; Low: number };
@@ -181,6 +183,7 @@ function buildSnapshot(apiData: {
     apiData.blockchain_status === "INTACT" ? "INTACT" : "COMPROMISED";
 
   const snap = buildSnapshotFromEvents(recent, status, ledger, apiData.blocked_count);
+  snap.ledgerDetail = apiData.blockchain_detail;
 
   // Override tier counts with the real full-log totals from the backend
   if (apiData.total_threat_count !== undefined && apiData.all_tier_counts) {

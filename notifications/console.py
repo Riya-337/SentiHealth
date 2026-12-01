@@ -23,6 +23,7 @@ class ConsoleNotifier(Notifier):
         prompt: str | None,
         timeout_sec: int = 90,
         accept_ignore: bool = False,
+        metadata: dict | None = None,   # incident details (ip, tier, score); used by the dashboard backend
     ) -> str:
         if prompt:
             self.send_alert(prompt)

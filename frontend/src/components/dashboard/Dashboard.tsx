@@ -527,7 +527,7 @@ function StatusCard({ status }: { status: "NORMAL" | "THREAT" | "LOCKDOWN" }) {
   );
 }
 
-function LedgerCard({ ledger, total }: { ledger: "INTACT" | "COMPROMISED"; total: number }) {
+function LedgerCard({ ledger, total, detail }: { ledger: "INTACT" | "COMPROMISED"; total: number; detail?: string }) {
   const ok = ledger === "INTACT";
   const num = useCountUp(total);
   return (
@@ -553,6 +553,12 @@ function LedgerCard({ ledger, total }: { ledger: "INTACT" | "COMPROMISED"; total
             <ShieldCheck className={`h-3 w-3 ${ok ? "text-status-normal" : "text-status-threat"}`} />
             {ok ? "Ledger intact — all blocks verified" : "Ledger integrity compromised"}
           </div>
+          {detail && <div className="mt-1 text-[10.5px] text-muted-foreground">{detail}</div>}
+          {!ok && (
+            <div className="mt-1 text-[10.5px] text-status-threat">
+              Automated responses are halted until an operator runs scripts/restore_audit_chain.py
+            </div>
+          )}
         </div>
       </div>
     </Card>
@@ -656,7 +662,7 @@ function RecentTable({
     return [...base].sort((a, b) => {
       const pri = (r: typeof a) => (r.tier === "High" && r.action === "pending" ? 0 : 1);
       return pri(a) - pri(b);
-    });
+    }).slice(0, 10);   // the title promises the last 10; the full history is in the triage queue
   }, [rows, tier]);
 
   return (
@@ -1414,21 +1420,23 @@ function StasisPanel() {
     return () => es.close();
   }, []);
 
-  const act = async (incidentId: string, action: "release" | "confirm") => {
+  const act = async (incidentId: string, action: "release" | "confirm", ip: string) => {
+    const totp_code = askTotp(`${action === "release" ? "RELEASE the block on" : "CONFIRM the block on"} ${ip || "this IP"}`);
+    if (!totp_code) return toast.info("Cancelled: an authenticator code is required.");
     setActing((a) => ({ ...a, [incidentId]: true }));
     try {
       const res = await apiFetch(`/api/alerts/${incidentId}/retroactive`, {
         method: "POST",
         headers: { ...authHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, totp_code }),
       });
       const d = await res.json();
       if (d.success) {
         setItems((prev) => prev.filter((x) => x.incident_id !== incidentId));
         toast.success(
           action === "release"
-            ? `✓ Block released for ${d.ip || "IP"}. Access restored and forensic report generated.`
-            : `✓ Auto-lock confirmed for ${d.ip || "IP"}. Marked as reviewed.`,
+            ? `✓ Block released for ${d.ip || "IP"}. Access restored; recorded in the audit chain.`
+            : `✓ Reviewed ${d.ip || "IP"}. Recorded in the audit chain.`,
         );
       } else {
         toast.error(d.message ?? "Action failed.");
@@ -1469,7 +1477,7 @@ function StasisPanel() {
             const tier      = item.tier || item.metadata?.tier || "High";
             const score     = item.score ?? item.metadata?.score;
             const reason    = item.reason || item.metadata?.reason || item.prompt_summary || "";
-            const blocked   = item.is_currently_blocked ?? true;
+            const blocked   = !!ip && (item.is_currently_blocked ?? true);
 
             return (
               <li
@@ -1486,7 +1494,7 @@ function StasisPanel() {
                     <span className="text-[12px] italic text-muted-foreground">IP unavailable</span>
                   )}
 
-                  {blocked ? (
+                  {!ip ? null : blocked ? (
                     <span className="inline-flex items-center gap-1 rounded-full bg-red-500/20 px-2 py-0.5 text-[10px] font-bold text-red-400 ring-1 ring-red-400/30">
                       <Lock className="h-2.5 w-2.5" /> STILL BLOCKED
                     </span>
@@ -1528,26 +1536,26 @@ function StasisPanel() {
                   )}
                 </div>
 
-                {/* ── action buttons ── */}
-                <div className="grid grid-cols-2 gap-3">
+                {/* ── action buttons: release only while the IP is still blocked ── */}
+                <div className={`grid gap-3 ${blocked ? "grid-cols-2" : "grid-cols-1"}`}>
+                  {blocked && (
+                    <button
+                      onClick={() => act(item.incident_id, "release", ip)}
+                      disabled={isLoading}
+                      className="rounded-xl bg-green-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-green-500 disabled:opacity-50 transition-colors"
+                    >
+                      ✓ Release Block
+                      <span className="block text-[10px] font-normal opacity-80 mt-0.5">Unblock IP · restore access</span>
+                    </button>
+                  )}
                   <button
-                    onClick={() => act(item.incident_id, "release")}
+                    onClick={() => act(item.incident_id, "confirm", ip)}
                     disabled={isLoading}
-                    className="rounded-xl bg-green-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-green-500 disabled:opacity-50 transition-colors"
+                    className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-2.5 text-xs font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 disabled:opacity-50 transition-colors"
                   >
-                    ✓ Release Block
+                    {blocked ? "✗ Confirm Block" : "✓ Mark reviewed"}
                     <span className="block text-[10px] font-normal opacity-80 mt-0.5">
-                      Unblock IP · restore access · generate forensics
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => act(item.incident_id, "confirm")}
-                    disabled={isLoading}
-                    className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-2.5 text-xs font-bold text-amber-300 hover:bg-amber-500/20 disabled:opacity-50 transition-colors"
-                  >
-                    ✗ Confirm Block
-                    <span className="block text-[10px] font-normal opacity-80 mt-0.5">
-                      Keep IP blocked · mark as reviewed
+                      {blocked ? "Keep IP blocked · mark as reviewed" : ip ? "IP is no longer blocked" : "Older alert: no IP was recorded"}
                     </span>
                   </button>
                 </div>
@@ -1856,8 +1864,13 @@ export function Dashboard() {
     window.history.replaceState(null, "", `#${p}`);
   };
   useEffect(() => {
-    const h = window.location.hash.slice(1);
-    if (PAGES.some((p) => p.id === h)) setPageState(h as Page);
+    const read = () => {
+      const h = window.location.hash.slice(1);
+      if (PAGES.some((p) => p.id === h)) setPageState(h as Page);
+    };
+    read();
+    window.addEventListener("hashchange", read);   // back/forward and typed links switch pages too
+    return () => window.removeEventListener("hashchange", read);
   }, []);
 
   useEffect(() => {
@@ -1943,7 +1956,7 @@ export function Dashboard() {
             <>
               <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
                 <StatusCard status={snap.status} />
-                <LedgerCard ledger={snap.ledger} total={snap.totalBlockedIPs} />
+                <LedgerCard ledger={snap.ledger} total={snap.totalBlockedIPs} detail={snap.ledgerDetail} />
                 <MTTRCard since={snap.lastHighAt} />
               </div>
 
