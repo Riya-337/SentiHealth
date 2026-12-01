@@ -825,7 +825,7 @@ function MLMetrics({ rows }: { rows: MLMetricRow[] }) {
                 <td className="py-2.5 pr-4 font-mono-sec">{m.precision.toFixed(2)}</td>
                 <td className="py-2.5 pr-4 font-mono-sec">{m.recall.toFixed(2)}</td>
                 <td className="py-2.5 pr-4 font-mono-sec">{m.f1.toFixed(2)}</td>
-                <td className={`py-2.5 pr-4 font-mono-sec ${m.ensemble ? "rounded-r-lg" : ""}`}>{m.auc.toFixed(4)}</td>
+                <td className={`py-2.5 pr-4 font-mono-sec ${m.ensemble ? "rounded-r-lg" : ""}`}>{m.auc ? m.auc.toFixed(4) : "—"}</td>
               </tr>
             ))}
           </tbody>

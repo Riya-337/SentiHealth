@@ -133,7 +133,7 @@ In other terminals:
 
 ```bash
 cd webapp && node app.js                    # EHR web app on :3000
-python3 core/live_sentinel.py               # scores events as they arrive
+SENTIHEALTH_TEST_MODE=1 python3 core/live_sentinel.py   # scores events; test mode accepts the attack scripts' events
 cd frontend && npm install && npm run dev   # dashboard UI
 ```
 

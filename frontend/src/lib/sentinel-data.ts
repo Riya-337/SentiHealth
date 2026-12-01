@@ -456,7 +456,7 @@ export function useMLMetrics(): MLMetricRow[] {
               precision: m.precision,
               recall: m.recall,
               f1: m.f1,
-              auc: m.auc_roc,
+              auc: m.auc_roc ?? 0, // rule-only rows have no ROC-AUC (null)
               ensemble: m.model.toLowerCase().includes("ensemble"),
             }))
           );
