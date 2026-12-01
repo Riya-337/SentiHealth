@@ -157,7 +157,7 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
   const current = rows[Math.min(cursor, Math.max(rows.length - 1, 0))];
 
   const act = useCallback(
-    async (kind: "approve" | "deny" | "snooze" | "release" | "benign" | "attack" | "report", inc?: Incident) => {
+    async (kind: "approve" | "deny" | "snooze" | "unsnooze" | "release" | "benign" | "attack" | "report", inc?: Incident) => {
       const target = inc ?? current;
       if (!target || busy) return;
       if (isDemoMode()) return toast.info("Demo mode: actions are disabled.");
@@ -182,6 +182,9 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
           if (!reason?.trim()) return toast.info("Snooze cancelled: a reason is required.");
           const r = await apiJson(`/api/entities/${target.ip}/snooze`, { hours, reason });
           r.ok ? toast.success(`Snoozed ${target.ip} for ${hours} h.`) : toast.error(r.data.message || "Failed.");
+        } else if (kind === "unsnooze") {
+          const r = await apiJson(`/api/entities/${target.ip}/snooze`, undefined, "DELETE");
+          r.ok ? toast.success(`Alerts from ${target.ip} are no longer muted.`) : toast.error(r.data.message || "Failed.");
         } else if (kind === "release") {
           const code = askTotp(`RELEASE the block on ${target.ip}`);
           if (!code) return;
@@ -226,7 +229,7 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
         k: () => setCursor((c) => Math.max(c - 1, 0)),
         y: () => act("approve"),
         n: () => act("deny"),
-        s: () => act("snooze"),
+        s: () => act(current?.snoozed ? "unsnooze" : "snooze"),
         u: () => act("release"),
         b: () => act("benign"),
         a: () => act("attack"),
@@ -240,7 +243,7 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [act, rows.length]);
+  }, [act, rows.length, current]);
 
   const pending = rows.filter((r) => r.status === "pending").length;
 
@@ -291,7 +294,13 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
                     </>
                   )}
                   {inc.blocked && <Btn onClick={() => act("release", inc)} icon={<Unlock className="h-3.5 w-3.5" />}>Release block (u)</Btn>}
-                  <Btn onClick={() => act("snooze", inc)} icon={<BellOff className="h-3.5 w-3.5" />}>Snooze (s)</Btn>
+                  {inc.snoozed ? (
+                    <Btn onClick={() => act("unsnooze", inc)} icon={<BellOff className="h-3.5 w-3.5" />} tone="amber" busy={busy} title={`Reason: ${inc.snoozed.reason}. Click to unmute.`}>
+                      Snoozed until {inc.snoozed.until.slice(11, 16)} UTC · Unsnooze
+                    </Btn>
+                  ) : (
+                    <Btn onClick={() => act("snooze", inc)} icon={<BellOff className="h-3.5 w-3.5" />} busy={busy}>Snooze (s)</Btn>
+                  )}
                   {!inc.label && (
                     <>
                       <Btn onClick={() => act("benign", inc)} icon={<ThumbsDown className="h-3.5 w-3.5" />}>Benign (b)</Btn>
@@ -319,10 +328,14 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
   );
 }
 
-function Btn({ children, onClick, icon, tone }: { children: React.ReactNode; onClick: () => void; icon?: React.ReactNode; tone?: "green" | "red" }) {
-  const cls = tone === "green" ? "bg-status-normal text-white" : tone === "red" ? "bg-status-threat text-white" : "border border-border bg-card hover:bg-muted";
+function Btn({ children, onClick, icon, tone, busy, title }: { children: React.ReactNode; onClick: () => void; icon?: React.ReactNode; tone?: "green" | "red" | "amber"; busy?: boolean; title?: string }) {
+  const cls =
+    tone === "green" ? "bg-status-normal text-white"
+    : tone === "red" ? "bg-status-threat text-white"
+    : tone === "amber" ? "border border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25"
+    : "border border-border bg-card hover:bg-muted";
   return (
-    <button type="button" onClick={(e) => { e.stopPropagation(); onClick(); }} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11.5px] font-medium ${cls}`}>
+    <button type="button" title={title} disabled={busy} aria-busy={busy} onClick={(e) => { e.stopPropagation(); onClick(); }} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11.5px] font-medium disabled:cursor-wait disabled:opacity-60 ${cls}`}>
       {icon}
       {children}
     </button>
