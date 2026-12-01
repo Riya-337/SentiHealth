@@ -139,6 +139,18 @@ cd frontend && npm install && npm run dev   # dashboard UI
 
 On first start the dashboard opens a **setup page** that makes you choose an admin password and enrol MFA. Then run an attack simulation, for example `python3 attack_scripts/exfiltration.py`, and watch it being detected on the dashboard.
 
+### Protecting a real EHR (OpenEMR)
+
+The Node web app is a stand-in. `deploy/openemr` runs OpenEMR, an open-source EHR, and SentiHealth reads its own audit log; staff roles come from OpenEMR's access groups. Needs Docker; first start downloads about 1.5 GB.
+
+```bash
+cd deploy/openemr && python3 make_env.py && docker compose up -d && cd ../..   # EHR on https://localhost:9300
+python3 core/openemr_adapter.py                                                 # OpenEMR audit log -> sentinel
+OPENEMR_INSECURE_TLS=1 python3 deception/fhir_proxy.py                          # Mirage in front of the FHIR API, :9400
+```
+
+Failed logins and chart views in OpenEMR then appear on the dashboard like the web app's events. The FHIR proxy serves synthetic Patients with canary identifiers to authenticated callers the sentinel has flagged, and forwards everything else. OpenEMR's FHIR API must be enabled (Administration → Globals → Connectors) and an OAuth client registered for API traffic.
+
 ### Tests
 
 ```bash

@@ -1,0 +1,26 @@
+# OpenEMR (open-source EHR) as the protected system, for the SentiHealth integration.
+#   cd deploy/openemr && python3 make_env.py && docker compose up -d
+# EHR UI: https://localhost:9300 (self-signed); FHIR R4 API under /apis/default/fhir.
+# MariaDB is published on 127.0.0.1:3307 so core/openemr_adapter.py can read OpenEMR's audit log.
+services:
+  mysql:
+    image: mariadb:10.11
+    command: ["mysqld", "--character-set-server=utf8mb4"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${OE_DB_ROOT_PASS}
+    volumes: [db:/var/lib/mysql]
+    ports: ["127.0.0.1:3307:3306"]
+    healthcheck: { test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"], interval: 10s, retries: 30 }
+  openemr:
+    image: openemr/openemr:7.0.3
+    depends_on: { mysql: { condition: service_healthy } }
+    ports: ["127.0.0.1:8300:80", "127.0.0.1:9300:443"]
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_ROOT_PASS: ${OE_DB_ROOT_PASS}
+      MYSQL_USER: openemr
+      MYSQL_PASS: ${OE_DB_PASS}
+      OE_USER: admin
+      OE_PASS: ${OE_ADMIN_PASS}
+    volumes: [sites:/var/www/localhost/htdocs/openemr/sites]
+volumes: { db: {}, sites: {} }
