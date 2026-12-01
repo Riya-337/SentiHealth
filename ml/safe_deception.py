@@ -266,3 +266,30 @@ def monitor(verified_legit_ever_deceived: np.ndarray, alpha: float, delta: float
     n, k = len(x), int(x.sum())
     p = float(binom.sf(k - 1, n, alpha)) if n else 1.0
     return {"n": n, "deceived": k, "rate": k / n if n else 0.0, "alpha": alpha, "p_value": p, "violated": bool(n and p < delta)}
+
+
+def user_budget(users: np.ndarray, starts: np.ndarray, deceive: np.ndarray, budget: int,
+                window: np.timedelta64 = np.timedelta64(30, "D")) -> np.ndarray:
+    """Per-user deception budget with escalation. Sessions are taken in start order per user; a session
+    the gate would deceive is deceived only if that user has had fewer than `budget` deceived sessions
+    starting in the preceding `window`. The rest are escalated to a human analyst instead of served decoys.
+
+    Returns the mask of sessions still deceived. It is a subset of `deceive`, so every bound on the
+    gate's false-deception rate (marginal or per role) still holds, and it adds one that needs no
+    exchangeability: a user is deceived at most `budget` times in any window of length `window`."""
+    keep = np.zeros(len(deceive), dtype=bool)
+    idx = np.flatnonzero(deceive)
+    if budget <= 0 or not len(idx):
+        return keep
+    order = idx[np.lexsort((starts[idx], users[idx]))]
+    recent: list = []
+    prev_user = object()
+    for i in order:
+        if users[i] != prev_user:
+            prev_user, recent = users[i], []
+        t = starts[i]
+        recent = [s for s in recent if s > t - window]
+        if len(recent) < budget:
+            keep[i] = True
+            recent.append(t)
+    return keep

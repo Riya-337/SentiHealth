@@ -77,6 +77,17 @@ Theorems 1–3 bound the rate on average over the draw of the calibration set. F
 
 The gate serves noise above $\tau(\alpha_{\text{noise}})$ and full decoys above $\tau(\alpha_{\text{full}})$, with $\alpha_{\text{full}} \le \alpha_{\text{noise}}$. Each level is a gate of its own, so each bound holds separately; full decoys are a subset of deceived sessions.
 
+## Proposition 6 (per-user deception budget)
+
+Let $D \subseteq \mathcal{S}$ be the sessions the gate deceives, and let the budget rule keep a session of user $u$ starting at $t$ in $D_B$ only if $u$ has fewer than $B$ sessions in $D_B$ starting in $(t - W, t]$ (`user_budget` in `ml/safe_deception.py`). Then
+
+1. $D_B \subseteq D$, so every bound above (Theorems 1–2, Proposition 3) holds for the budgeted gate: $\Pr(\text{legitimate session in } D_B) \le \Pr(\text{legitimate session in } D) \le \alpha$, overall and per role.
+2. Without any assumption on the data, every user is deceived at most $B$ times in any window of length $W$, and at most $B \lceil T / W \rceil$ times over a period of length $T$.
+
+*Proof.* (1) The rule only removes sessions from $D$. (2) Sessions are processed in start order per user; a session is admitted only while fewer than $B$ admitted sessions of the same user lie in the preceding window, so no window of length $W$ contains more than $B$; a period of length $T$ is covered by $\lceil T/W \rceil$ such windows. $\square$
+
+Part 2 is the point: it holds when exchangeability fails for one person (Remark 4 and the CERT results), which is exactly where Theorem 2 does not protect small roles. Flagged sessions beyond the budget are not dropped: they go to a human analyst, so the budget trades deceptions for analyst reviews, never for missed alerts.
+
 ## What is not guaranteed
 
 - **Drift.** Exchangeability fails when behaviour changes after calibration (new staff, new workflows). The bound can then be exceeded; the experiments measure this and show that recalibrating on a recent window restores it. Weighted conformal prediction (Barber, Candès, Ramdas and Tibshirani, 2023) bounds the excess by the size of the shift and is the natural next step.

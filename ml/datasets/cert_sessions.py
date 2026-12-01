@@ -175,12 +175,12 @@ def rolling(D: pd.DataFrame, start: pd.Series, tr: np.ndarray, mid, block: dict)
     return out
 
 
-def run_seed(E: pd.DataFrame, feats: list[str], seed: int) -> dict:
+def train_detectors(E: pd.DataFrame, feats: list[str], seed: int):
+    """Session start times, the training mask (sessions starting in the first half of the period) and
+    per-event scores of both detectors, trained on the first half only."""
     from sklearn.ensemble import IsolationForest
-    from sklearn.metrics import average_precision_score, roc_auc_score
     from xgboost import XGBClassifier
 
-    t0 = time.time()
     start = E.groupby("sess")["date"].transform("min")
     cut = E["date"].min() + (E["date"].max() - E["date"].min()) * 0.5
     tr = (start < cut).to_numpy()
@@ -192,6 +192,14 @@ def run_seed(E: pd.DataFrame, feats: list[str], seed: int) -> dict:
     normal = tr & ~E["sess_mal"].to_numpy()
     iso = IsolationForest(n_estimators=200, max_samples=8192, random_state=seed, n_jobs=-1).fit(X[normal])
     S = {"xgb": xgb.predict_proba(X)[:, 1], "iforest": -iso.score_samples(X)}
+    return start, tr, S
+
+
+def run_seed(E: pd.DataFrame, feats: list[str], seed: int) -> dict:
+    from sklearn.metrics import average_precision_score, roc_auc_score
+
+    t0 = time.time()
+    start, tr, S = train_detectors(E, feats, seed)
     print(f"  seed {seed}: detectors trained in {time.time() - t0:.0f}s", flush=True)
 
     post_sess = np.unique(E.loc[~tr, "sess"])
@@ -357,10 +365,8 @@ def write_report(runs: list[dict], info: dict) -> None:
     print("\n".join(md))
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--seeds", type=int, default=5)
-    args = ap.parse_args()
+def prepare() -> tuple[pd.DataFrame, list[str], dict]:
+    """Event table with role groups (roles with too few post-training sessions pooled), features, summary."""
     E = build_session_table()
     feats = feature_names(E)
     start = E.groupby("sess")["date"].transform("min")
@@ -370,6 +376,14 @@ def main() -> None:
     sess = E.groupby("sess").agg(mal=("sess_mal", "first"))
     info = {"events": int(len(E)), "users": int(E["user"].nunique()), "sessions": int(len(sess)),
             "malicious_sessions": int(sess.mal.sum()), "groups": int(E["group"].nunique()), "features": feats}
+    return E, feats, info
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--seeds", type=int, default=5)
+    args = ap.parse_args()
+    E, feats, info = prepare()
     print(f"{info['events']:,} events, {info['sessions']:,} sessions, {info['malicious_sessions']} malicious, {info['groups']} groups", flush=True)
     runs = [run_seed(E, feats, s) for s in range(args.seeds)]
     write_report(runs, info)

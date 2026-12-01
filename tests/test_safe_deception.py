@@ -166,3 +166,16 @@ def test_mirage_is_failsafe_without_gate_and_uses_running_max(tmp_path, monkeypa
     assert mirage.decide("s2", "Low", 0.05, source_vlan="external").mode == "full"
     # the clinical-network safety gate still comes first
     assert mirage.decide("s3", "High", 0.99, source_vlan="clinical").mode == "none"
+
+
+def test_user_budget_caps_each_user_per_window_and_only_removes_deceptions():
+    from safe_deception import user_budget
+    day = np.timedelta64(1, "D")
+    t0 = np.datetime64("2026-01-01")
+    users = np.array(["a"] * 6 + ["b"] * 2)
+    starts = np.array([t0 + k * day for k in (0, 1, 2, 3, 40, 41)] + [t0, t0 + day])
+    deceive = np.array([True, True, True, False, True, True, True, False])
+    keep = user_budget(users, starts, deceive, budget=2, window=30 * day)
+    assert not (keep & ~deceive).any()                       # never deceives a session the gate did not
+    assert keep.tolist() == [True, True, False, False, True, True, True, False]
+    assert not user_budget(users, starts, deceive, budget=0).any()
