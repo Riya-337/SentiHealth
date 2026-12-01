@@ -274,3 +274,16 @@ def test_release_block_needs_step_up_mfa_and_is_audited(client):
     assert c.get("/api/incidents", headers=h).get_json()["snoozes"]["10.0.0.5"]["reason"] == "backup job"
     assert c.delete("/api/entities/10.0.0.5/snooze", headers=h).get_json()["removed"] is True
     assert c.get("/healthz").get_json()["status"] == "ok"
+
+
+def test_research_summary_needs_auth_and_matches_report(client):
+    c, d = client
+    assert c.get("/api/research").status_code == 401
+    r = c.get("/api/research", headers={"Authorization": f"Bearer {_admin_token(c, d)}"})
+    if r.status_code == 404:
+        pytest.skip("evaluation/cert_sessions.json not generated")
+    xgb = {row["alpha"]: row for row in r.get_json()["detectors"]["xgb"]["rows"]}[0.01]
+    # evaluation/CERT_SESSIONS.md, time-ordered, xgb, alpha 0.01: 1.01 %, 0 / 145 roles above alpha, 66.32 % caught
+    assert round(100 * xgb["per_role"]["legit_deceived"], 2) == 1.01
+    assert xgb["per_role"]["roles_above_alpha"] == [0, 145]
+    assert round(100 * xgb["per_role"]["malicious_deceived"], 2) == 66.32

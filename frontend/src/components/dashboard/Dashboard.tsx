@@ -11,6 +11,7 @@ import {
 import { useSentinel, useMLMetrics, authHeaders, formatMTTR, type Tier, type Action, type MLMetricRow } from "@/lib/sentinel-data";
 import { apiFetch, isDemoMode, exitDemoMode, openStream, askTotp } from "@/lib/api";
 import { TriagePanel, ModelHealthCard, PrivacyToggle, MaskedIp, ApiHealth } from "@/components/dashboard/Triage";
+import { ResearchPanel } from "@/components/dashboard/ResearchPanel";
 import { Link } from "@tanstack/react-router";
 import { toast, Toaster } from "sonner";
 
@@ -836,7 +837,8 @@ function MLMetrics({ rows }: { rows: MLMetricRow[] }) {
 }
 
 function AucBars({ rows }: { rows: MLMetricRow[] }) {
-  const data = rows.map((m) => ({
+  // rule-only systems have no ROC-AUC (stored as 0): leave them out of the chart
+  const data = rows.filter((m) => m.auc > 0).map((m) => ({
     name: m.model.split(" (")[0] === "ENSEMBLE" ? "ENSEMBLE (weighted)" : m.model,
     short: m.model,
     auc: m.auc,
@@ -1915,6 +1917,11 @@ export function Dashboard() {
           <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
             <MLMetrics rows={mlRows} />
             <AucBars rows={mlRows} />
+          </div>
+
+          {/* research: per-role conformal deception gate on CERT r4.2 */}
+          <div className="mt-6">
+            <ResearchPanel />
           </div>
 
 

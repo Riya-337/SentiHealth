@@ -1668,6 +1668,68 @@ def api_ml_health():
     return jsonify({"drift": _drift_report(), "anchors": _verify_anchors(), "response": _response_status()})
 
 
+def _research_summary(path: str) -> dict:
+    """Headline numbers of the CERT r4.2 session experiment (ml/datasets/cert_sessions.py), aggregated
+    over seeds the same way its write_report does: pooled rates, worst role = max of per-role seed means,
+    roles above alpha = significant role-seeds with users as clusters."""
+    with open(path) as f:
+        d = json.load(f)
+    runs = d["runs"]
+    out = {"info": d["info"], "generated_at": d["generated_at"], "seeds": len(runs), "detectors": {}}
+    for det in runs[0]["detectors"]:
+        rows, roles = [], {}
+        for a in sorted(runs[0]["detectors"][det]["temporal"]["per_role"], key=float, reverse=True):
+            blk = {rule: [r["detectors"][det]["temporal"][rule][a] for r in runs] for rule in ("per_role", "shared")}
+
+            def per_group(bs):
+                acc: dict = {}
+                for b in bs:
+                    for g, v in b["excess"]["per_group"].items():
+                        acc.setdefault(g, []).append(v["rate"])
+                return {g: sum(v) / len(v) for g, v in acc.items()}
+
+            def above(bs):
+                eu = [b.get("excess_users") for b in bs]
+                return None if None in eu else [sum(e["n_significant"] for e in eu), sum(e["n_groups"] for e in eu)]
+
+            row = {"alpha": float(a)}
+            for rule, bs in blk.items():
+                pg = per_group(bs)
+                row[rule] = {
+                    "legit_deceived": sum(b["legit_deceived_count"] for b in bs) / sum(b["legit_sessions"] for b in bs),
+                    "worst_role": max(pg.values(), default=0.0),
+                    "roles_above_alpha": above(bs),
+                    "malicious_deceived": sum(b["attack_deceived"] for b in bs) / len(bs),
+                }
+                if a == "0.01":
+                    for g, v in pg.items():
+                        roles.setdefault(g, {})[rule] = v
+            rows.append(row)
+        out["detectors"][det] = {
+            "session_roc_auc": sum(r["detectors"][det]["session_roc_auc"] for r in runs) / len(runs),
+            "session_pr_auc": sum(r["detectors"][det]["session_pr_auc"] for r in runs) / len(runs),
+            "rows": rows,
+            "roles_at_0_01": [{"role": g, **v} for g, v in sorted(roles.items())],
+        }
+    return out
+
+
+_research_cache: dict = {}
+
+
+@app.route("/api/research")
+@_require_auth()
+def api_research():
+    """CERT r4.2 results of the per-role conformal deception gate, for the dashboard's research panel."""
+    path = _p("evaluation", "cert_sessions.json")
+    if not os.path.exists(path):
+        return jsonify({"error": "run ml/datasets/cert_sessions.py first"}), 404
+    mtime = os.path.getmtime(path)
+    if _research_cache.get("mtime") != mtime:  # the file is ~5 MB: summarise once per version
+        _research_cache.update(mtime=mtime, data=_research_summary(path))
+    return jsonify(_research_cache["data"])
+
+
 _SIMULATIONS = {"brute_force", "ddos", "exfiltration", "port_scan"}
 
 
