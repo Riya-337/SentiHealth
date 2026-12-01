@@ -28,7 +28,7 @@ export interface ThreatEvent {
   city: string;
   topFeatures?: TopFeature[];   // indicators outside their normal range (empty = none)
   attackType?: string;
-  modelDisagreement?: number;   // std-dev of the five models' High probabilities
+  modelDisagreement?: number;   // model uncertainty: 1 - top tier probability (ml/scoring_matrix.py)
 }
 
 type RawThreat = {
@@ -457,7 +457,7 @@ export function useMLMetrics(): MLMetricRow[] {
               recall: m.recall,
               f1: m.f1,
               auc: m.auc_roc ?? 0, // rule-only rows have no ROC-AUC (null)
-              ensemble: m.model.toLowerCase().includes("ensemble"),
+              ensemble: m.model === "XGBoost (calibrated)", // highlight the deployed model
             }))
           );
         }

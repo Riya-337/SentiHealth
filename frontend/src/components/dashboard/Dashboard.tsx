@@ -363,7 +363,34 @@ const actionClass: Record<Action, string> = {
 
 /* ---------- shell ---------- */
 
-function Sidebar() {
+type Page = "operations" | "models" | "admin";
+const PAGES: { id: Page; label: string; icon: typeof ShieldCheck; adminOnly?: boolean }[] = [
+  { id: "operations", label: "Operations", icon: ShieldAlert },
+  { id: "models", label: "Models & Research", icon: BarChart2 },
+  { id: "admin", label: "Admin console", icon: Lock, adminOnly: true },
+];
+
+function PageNav({ page, setPage, isAdmin, vertical }: { page: Page; setPage: (p: Page) => void; isAdmin: boolean; vertical?: boolean }) {
+  return (
+    <nav aria-label="Dashboard pages" className={vertical ? "flex flex-col gap-1" : "flex gap-1 overflow-x-auto"}>
+      {PAGES.filter((p) => isAdmin || !p.adminOnly).map(({ id, label, icon: Icon }) => (
+        <button
+          key={id}
+          type="button"
+          onClick={() => setPage(id)}
+          aria-current={page === id ? "page" : undefined}
+          className={`flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm transition-colors ${
+            page === id ? "bg-brand-soft font-semibold text-brand" : "text-muted-foreground hover:bg-muted"
+          }`}
+        >
+          <Icon className="h-4 w-4" /> {label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function Sidebar({ children }: { children: React.ReactNode }) {
   return (
     <aside className="hidden lg:flex sticky top-0 h-screen w-[224px] shrink-0 flex-col border-r border-border bg-card px-4 py-6">
       <div className="mb-8 flex items-center gap-2 px-2">
@@ -375,6 +402,7 @@ function Sidebar() {
           <div className="text-[10px] uppercase tracking-wider text-muted-foreground">AI-Powered Threat Detection</div>
         </div>
       </div>
+      {children}
       <div className="mt-auto flex items-center gap-2 rounded-xl border border-border px-3 py-2.5">
         <span className="live-dot inline-block h-2 w-2 rounded-full bg-status-normal" />
         <div className="text-xs">
@@ -791,14 +819,14 @@ function MLMetrics({ rows }: { rows: MLMetricRow[] }) {
   if (!rows.length) {
     return (
       <Card className="lg:col-span-2">
-        <CardTitle>6. Machine Learning Ensemble Metrics</CardTitle>
+        <CardTitle>Detection model metrics (synthetic test period)</CardTitle>
         <p className="py-8 text-center text-sm text-muted-foreground">Loading metrics…</p>
       </Card>
     );
   }
   return (
     <Card className="lg:col-span-2">
-      <CardTitle>6. Machine Learning Ensemble Metrics</CardTitle>
+      <CardTitle>Detection model metrics (synthetic test period)</CardTitle>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -846,13 +874,13 @@ function AucBars({ rows }: { rows: MLMetricRow[] }) {
   }));
   if (!data.length) return (
     <Card>
-      <CardTitle>7. AUC-ROC Comparison</CardTitle>
+      <CardTitle>AUC-ROC comparison</CardTitle>
       <p className="py-8 text-center text-sm text-muted-foreground">Loading…</p>
     </Card>
   );
   return (
     <Card>
-      <CardTitle>7. AUC-ROC Comparison</CardTitle>
+      <CardTitle>AUC-ROC comparison</CardTitle>
       <div className="h-[300px] w-full">
         <ResponsiveContainer>
           <BarChart data={data} layout="vertical" margin={{ top: 4, right: 44, left: 8, bottom: 18 }}>
@@ -1652,7 +1680,7 @@ function ThreatDetailDrawer({
               )}
               {typeof threat.modelDisagreement === "number" && (
                 <div className="mt-1.5 text-[11px] text-muted-foreground">
-                  Model disagreement (std-dev of the five models' High probabilities): {threat.modelDisagreement.toFixed(3)}
+                  Model uncertainty (1 − top tier probability): {threat.modelDisagreement.toFixed(3)}
                 </div>
               )}
             </div>
@@ -1821,6 +1849,16 @@ export function Dashboard() {
   useHighTierSSE();
 
   const [demo, setDemo] = useState(false);
+  // current page lives in the URL hash so a refresh stays on it
+  const [page, setPageState] = useState<Page>("operations");
+  const setPage = (p: Page) => {
+    setPageState(p);
+    window.history.replaceState(null, "", `#${p}`);
+  };
+  useEffect(() => {
+    const h = window.location.hash.slice(1);
+    if (PAGES.some((p) => p.id === h)) setPageState(h as Page);
+  }, []);
 
   useEffect(() => {
     const token = sessionStorage.getItem("auth_token");
@@ -1875,7 +1913,9 @@ export function Dashboard() {
 
   return (
     <div className="flex min-h-screen bg-background">
-      <Sidebar />
+      <Sidebar>
+        <PageNav page={page} setPage={setPage} isAdmin={isAdmin} vertical />
+      </Sidebar>
       <div className="flex min-w-0 flex-1 flex-col">
         {demo && (
           <div className="flex flex-wrap items-center justify-center gap-3 border-b border-warn/40 bg-warn/15 px-4 py-2 text-center text-[12.5px] font-semibold text-warn">
@@ -1895,63 +1935,59 @@ export function Dashboard() {
         )}
         <TopBar lastUpdated={snap.lastUpdated} autoRefresh={autoRefresh} setAutoRefresh={setAutoRefresh} />
         <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-10">
-          {/* row 1 */}
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
-            <StatusCard status={snap.status} />
-            <LedgerCard ledger={snap.ledger} total={snap.totalBlockedIPs} />
-            <MTTRCard since={snap.lastHighAt} />
+          <div className="mb-6 lg:hidden">
+            <PageNav page={page} setPage={setPage} isAdmin={isAdmin} />
           </div>
 
-          {/* triage queue: incidents, not single events */}
-          <div className="mt-6">
-            <TriagePanel isAdmin={isAdmin} hideLow={true} />
-          </div>
+          {page === "operations" && (
+            <>
+              <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
+                <StatusCard status={snap.status} />
+                <LedgerCard ledger={snap.ledger} total={snap.totalBlockedIPs} />
+                <MTTRCard since={snap.lastHighAt} />
+              </div>
 
-          {/* row 2 */}
-          <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <RecentTable rows={filteredRecent} onSelect={setSelectedThreat} />
-            <TierBreakdown counts={snap.tierCounts} />
-          </div>
+              {/* triage queue: incidents, not single events */}
+              <div className="mt-6">
+                <TriagePanel isAdmin={isAdmin} hideLow={true} />
+              </div>
 
-          {/* row 3 */}
-          <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <MLMetrics rows={mlRows} />
-            <AucBars rows={mlRows} />
-          </div>
+              <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
+                <RecentTable rows={filteredRecent} onSelect={setSelectedThreat} />
+                <TierBreakdown counts={snap.tierCounts} />
+              </div>
 
-          {/* research: per-role conformal deception gate on CERT r4.2 */}
-          <div className="mt-6">
-            <ResearchPanel />
-          </div>
+              <div className="mt-6">
+                <DetailedAnalysis feed={snap.feed} blocked={snap.blocked} />
+              </div>
+            </>
+          )}
 
+          {page === "models" && (
+            <>
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+                <MLMetrics rows={mlRows} />
+                <AucBars rows={mlRows} />
+              </div>
+              {/* research: per-role conformal deception gate on CERT r4.2 */}
+              <div className="mt-6">
+                <ResearchPanel />
+              </div>
+            </>
+          )}
 
-          {/* row 4 */}
-          <div className="mt-6">
-            <DetailedAnalysis feed={snap.feed} blocked={snap.blocked} />
-          </div>
-
-          {isAdmin && (
-            <div className="mt-6">
+          {page === "admin" && isAdmin && (
+            <div id="sentinel-admin-console" className="space-y-6">
+              <AdminAlerts />
+              <StasisPanel />
+              <PendingUsers />
               <ModelHealthCard />
             </div>
           )}
 
-          {/* row 5 — admin-only SSE control panels */}
-          {isAdmin && (
-            <div id="sentinel-admin-console" className="mt-6 space-y-6">
-
-              <AdminAlerts />
-              <StasisPanel />
-              <PendingUsers />
-            </div>
+          {page === "operations" && (
+            <BottomToolbar autoRefresh={autoRefresh} setAutoRefresh={setAutoRefresh} filter={filter} setFilter={setFilter} />
           )}
-
-          <BottomToolbar
-            autoRefresh={autoRefresh}
-            setAutoRefresh={setAutoRefresh}
-            filter={filter}
-            setFilter={setFilter}
-          />
 
           <footer className="mt-8 flex items-center justify-between text-[11px] text-muted-foreground">
             <span>SentiHealth · AI-Powered Healthcare Cybersecurity Monitoring</span>
