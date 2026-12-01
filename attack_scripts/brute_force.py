@@ -54,9 +54,10 @@ def _make_public_ips(n: int) -> list:
         ips.append(ip)
     return ips
 
-# 15 unique IPs for 15 events (3 phases × 5 events each)
-_EVENT_IPS  = _make_public_ips(15)
-ATTACKER_IP = _EVENT_IPS[0]   # one attacker for the whole run, so it shows as one escalating incident
+_EVENT_IPS  = _make_public_ips(5)
+# 5 attackers: attempt i of every phase comes from ATTACKER_IPS[i-1], so one run shows as
+# 5 incidents, each escalating through the three phases (easy to follow in a demo)
+ATTACKER_IPS = _EVENT_IPS[:5]
 
 # ── common password lists (display only) ─────────────────────────────────────
 PASS_LIST = [
@@ -116,7 +117,7 @@ print(f"{Fore.CYAN}║{'SentiHealth EHR Authentication Gateway':^63}║")
 print(f"{Fore.CYAN}║{'':^63}║")
 print(f"{Fore.CYAN}╚{'═'*63}╝")
 print(f"\n  {Fore.WHITE}Start       : {Fore.YELLOW}{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-print(f"  {Fore.WHITE}IPs         : {Fore.RED}one attacker IP for the whole run")
+print(f"  {Fore.WHITE}IPs         : {Fore.RED}5 attacker IPs, each seen in all three phases")
 print(f"  {Fore.WHITE}Log target  : {Fore.GREEN}{LOG_FILE}")
 print(f"  {Fore.WHITE}Events/phase: {Fore.GREEN}5  (5 s apart  →  ~75 s total)")
 print()
@@ -133,11 +134,11 @@ print(f"{Fore.YELLOW}  >>> PHASE 1: LOW-AND-SLOW PASSWORD SPRAY <<<")
 print(f"{Fore.YELLOW}{'─'*65}")
 print(f"{Fore.WHITE}  Attacker probes with common passwords at low velocity")
 print(f"{Fore.WHITE}  to stay below account-lockout thresholds.")
-print(f"  Source IP: {Fore.RED}{ATTACKER_IP}\n")
+print(f"  Source IPs: {Fore.RED}{', '.join(ATTACKER_IPS)}\n")
 time.sleep(0.8)
 
 for i in range(1, 6):
-    ip   = ATTACKER_IP
+    ip   = ATTACKER_IPS[i - 1]
     user = random.choice(USERNAMES)
     pwd  = random.choice(PASS_LIST[:8])
     fl   = random.randint(1, 3)
@@ -176,11 +177,11 @@ print(f"{Fore.YELLOW}  >>> PHASE 2: TARGETED DICTIONARY ATTACK <<<")
 print(f"{Fore.YELLOW}{'─'*65}")
 print(f"{Fore.WHITE}  Attacker switches to a harvested credential list.")
 print(f"{Fore.WHITE}  Login failures escalate. Account throttling observed.")
-print(f"  Source IP: {Fore.RED}{ATTACKER_IP}\n")
+print(f"  Source IPs: {Fore.RED}{', '.join(ATTACKER_IPS)}\n")
 time.sleep(0.8)
 
 for i in range(1, 6):
-    ip   = ATTACKER_IP
+    ip   = ATTACKER_IPS[i - 1]
     user = random.choice(USERNAMES)
     pwd  = random.choice(PASS_LIST[8:16])
     fl   = random.randint(5, 8)
@@ -223,11 +224,11 @@ print(f"{Fore.RED}{'═'*65}")
 print(f"{Fore.WHITE}  Automated botnet unleashes full credential dump.")
 print(f"{Fore.WHITE}  Mass parallel auth attempts. System under critical load.")
 print(f"{Fore.WHITE}  EHR database targeted. Containment protocols activating...")
-print(f"  Source IP: {Fore.RED}{ATTACKER_IP}\n")
+print(f"  Source IPs: {Fore.RED}{', '.join(ATTACKER_IPS)}\n")
 time.sleep(0.8)
 
 for i in range(1, 6):
-    ip   = ATTACKER_IP
+    ip   = ATTACKER_IPS[i - 1]
     user = random.choice(USERNAMES)
     fl   = random.randint(16, 22)
     cpu  = round(random.uniform(0.80, 0.97), 3)
