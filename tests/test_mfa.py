@@ -32,6 +32,19 @@ class TestMFA(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self._real_locked = _dashboard.LOCKED_ACCOUNTS
         _dashboard.LOCKED_ACCOUNTS = os.path.join(self._tmp.name, "locked_accounts.json")
+        # Never touch the real user store or tamper log: save_users() below would replace the real
+        # data/users.json (and its admin's authenticator secret). Patch the globals of the module the
+        # imported functions belong to (test_hardening may have re-imported `dashboard` since).
+        import _paths
+        g = save_users.__globals__
+        tmp_paths = {"USERS_FILE": os.path.join(self._tmp.name, "users.json"),
+                     "USERS_HMAC_FILE": os.path.join(self._tmp.name, ".users.json.hmac"),
+                     "TAMPER_ALERTS": os.path.join(self._tmp.name, "tamper_alerts.log")}
+        self._real_globals = {k: g[k] for k in tmp_paths if k in g}
+        self._real_paths = {k: getattr(_paths, k) for k in ("USERS_FILE", "TAMPER_ALERTS")}
+        g.update({k: v for k, v in tmp_paths.items() if k in g})
+        for k in self._real_paths:
+            setattr(_paths, k, tmp_paths[k])
         _dashboard._rl_buckets.clear()
         with _dashboard._failed_attempts_lock:
             _dashboard._failed_login_attempts.clear()
@@ -55,7 +68,11 @@ class TestMFA(unittest.TestCase):
         save_users(users)
 
     def tearDown(self):
+        import _paths
         _dashboard.LOCKED_ACCOUNTS = self._real_locked
+        save_users.__globals__.update(self._real_globals)
+        for k, v in self._real_paths.items():
+            setattr(_paths, k, v)
         self._tmp.cleanup()
 
     def test_mfa_totp_login_success(self):

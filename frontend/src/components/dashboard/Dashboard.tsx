@@ -1393,8 +1393,11 @@ function AdminAlerts() {
 
 /* ---------- stasis panel (post-timeout review queue) ---------- */
 
+const STASIS_PREVIEW = 10;   // newest stasis items shown before "Show all"
+
 function StasisPanel() {
   const [items, setItems] = useState<StasisChallenge[]>([]);
+  const [expanded, setExpanded] = useState(false);
   const [acting, setActing] = useState<Record<string, boolean>>({});
 
   const fetchStasis = async () => {
@@ -1471,7 +1474,7 @@ function StasisPanel() {
         </div>
       ) : (
         <ul className="space-y-4">
-          {items.map((item) => {
+          {(expanded ? items : items.slice(0, STASIS_PREVIEW)).map((item) => {
             const isLoading = acting[item.incident_id];
             const ip        = item.ip || item.metadata?.ip || "";
             const tier      = item.tier || item.metadata?.tier || "High";
@@ -1563,6 +1566,16 @@ function StasisPanel() {
             );
           })}
         </ul>
+      )}
+      {items.length > STASIS_PREVIEW && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          className="mt-3 w-full rounded-lg border border-border py-2 text-[12px] font-medium text-muted-foreground hover:bg-muted"
+        >
+          {expanded ? "Show the latest 10 only" : `Show all ${items.length} (${items.length - STASIS_PREVIEW} more)`}
+        </button>
       )}
     </Card>
   );
