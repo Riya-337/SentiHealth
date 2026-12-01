@@ -1597,54 +1597,6 @@ def api_simulate(name: str):
     return jsonify({"success": True, "started": name, "note": "the sentinel must run with SENTIHEALTH_TEST_MODE=1 to score these events"})
 
 # ---------------------------------------------------------------------------
-# Legacy HTML dashboard (kept for terminal access)
-# ---------------------------------------------------------------------------
-
-@app.route("/")
-def index():
-    state = get_system_state()
-
-    bg = "#121212"
-    sc = "#4CAF50" if state["status"] == "NORMAL" else (
-        "#F44336" if state["status"] == "THREAT" else "#FF9800"
-    )
-    bc = "#4CAF50" if state["blockchain_status"] == "INTACT" else "#F44336"
-
-    rows_html = ""
-    for t in state["threats"]:
-        tc = "#F44336" if t["tier"] == "High" else "#FF9800"
-        rows_html += (
-            f"<tr><td>{t['timestamp']}</td>"
-            f"<td style='font-family:monospace'>{t['ip']}</td>"
-            f"<td style='color:{tc}'>{t['tier']}</td>"
-            f"<td>{t['score']:.3f}</td>"
-            f"<td>{t.get('display_action', t.get('action',''))}</td></tr>"
-        )
-    if not rows_html:
-        rows_html = "<tr><td colspan='5' style='text-align:center;color:#888'>No threats detected yet.</td></tr>"
-
-    return f"""<!DOCTYPE html><html><head>
-<title>SentiHealth Console</title>
-<meta http-equiv="refresh" content="5">
-<style>body{{font-family:-apple-system,sans-serif;background:{bg};color:#fff;padding:20px}}
-table{{width:100%;border-collapse:collapse}}th,td{{padding:10px;text-align:left;border-bottom:1px solid #333}}
-th{{color:#aaa}}.badge{{padding:6px 14px;border-radius:4px;font-weight:bold;display:inline-block}}</style>
-</head><body>
-<h1> SentiHealth  Secure Console</h1>
-<p style="color:#aaa;font-size:0.85em">Live threat data. Authenticated admins only via React dashboard on :5173.</p>
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:20px">
-<div style="background:#1e1e1e;padding:20px;border-radius:8px">
-<h2>System Status</h2><div class="badge" style="background:{sc}">{state['status']}</div></div>
-<div style="background:#1e1e1e;padding:20px;border-radius:8px">
-<h2>Blockchain Ledger</h2><span class="badge" style="background:{bc}">{state['blockchain_status']}</span>
-<p style="color:#aaa">Blocked IPs: {state['blocked_count']}</p></div></div>
-<div style="background:#1e1e1e;padding:20px;border-radius:8px">
-<h2>Recent Threat Detections (Last 10)</h2>
-<table><thead><tr><th>Timestamp</th><th>IP Address</th><th>Tier</th><th>Score</th><th>Action</th></tr></thead>
-<tbody>{rows_html}</tbody></table></div></body></html>"""
-
-
-# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
