@@ -152,7 +152,9 @@ export function ask(title: string, fields: AskField[], confirmLabel = "Confirm")
     cancel.textContent = "Cancel";
     cancel.className = "rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted";
     const ok = document.createElement("button");
-    ok.type = "submit";
+    // type=button + explicit handlers: something on the page cancels the browser's implicit form
+    // submission on click, which left the dialog open with nothing sent.
+    ok.type = "button";
     ok.textContent = confirmLabel;
     ok.className = "rounded-lg bg-brand px-3 py-1.5 text-sm font-medium text-white";
     row.append(cancel, ok);
@@ -166,16 +168,22 @@ export function ask(title: string, fields: AskField[], confirmLabel = "Confirm")
       resolve(v);
     };
     // Escape cancels; the dashboard's single-key shortcuts must not fire while typing here
+    const submit = () => done(inputs.map((i) => i.value));
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") done(null);
+      else if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
+        e.preventDefault();
+        submit();
+      }
       e.stopPropagation();
     };
     document.addEventListener("keydown", onKey, true);
     cancel.onclick = () => done(null);
     back.onclick = (e) => e.target === back && done(null);
+    ok.onclick = submit;
     box.onsubmit = (e) => {
       e.preventDefault();
-      done(inputs.map((i) => i.value));
+      submit();
     };
     document.body.appendChild(back);
     (inputs[0] ?? ok).focus();
