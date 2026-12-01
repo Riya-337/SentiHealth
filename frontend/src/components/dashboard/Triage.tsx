@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Eye, EyeOff, ShieldAlert, BellOff, Unlock, FileDown, ThumbsUp, ThumbsDown, Activity, Play } from "lucide-react";
-import { apiFetch, apiJson, askTotp, authToken, isDemoMode } from "@/lib/api";
+import { apiFetch, apiJson, ask, askTotp, authToken, isDemoMode } from "@/lib/api";
 
 /* ---------------------------------------------------------------- privacy: pseudonymised identifiers */
 
@@ -171,24 +171,33 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
           const list: Challenge[] = data.pending_challenges ?? [];
           const ch = list.find((c: Challenge) => c.metadata?.ip === target.ip);   // never another IP's challenge
           if (!ch) return toast.error("No pending authorization for this IP. It may have timed out: see Admin console, Stasis.");
-          const code = askTotp(`${kind === "approve" ? "APPROVE containment + forensics" : "DENY"} for ${target.ip}`);
+          const code = await askTotp(`${kind === "approve" ? "APPROVE containment + forensics" : "DENY"} for ${target.ip}`);
           if (!code) return;
           const r = await apiJson(`/api/alerts/${ch.incident_id}/respond`, { decision: kind === "approve" ? "YES" : "DENY", totp_code: code });
           r.ok ? toast.success(kind === "approve" ? "Approved: forensic report generating." : "Denied: defensive posture held.") : toast.error(r.data.message || "Failed.");
         } else if (kind === "snooze") {
-          const hours = Number(window.prompt(`Mute new Low/Medium alerts from ${target.ip} for how many hours? (max 72; High alerts are never muted)`, "4"));
-          if (!hours || hours <= 0) return toast.info("Snooze cancelled.");
-          const reason = window.prompt("Reason (recorded in the audit chain):", "Known benign activity");
-          if (!reason?.trim()) return toast.info("Snooze cancelled: a reason is required.");
+          const v = await ask(`Snooze ${target.ip}\nMutes new Low and Medium alerts from this IP. High alerts are never muted.`, [
+            { label: "Hours (max 72)", value: "4", type: "number" },
+            { label: "Reason (recorded in the audit chain)", value: "Known benign activity" },
+          ], "Snooze");
+          if (!v) return toast.info("Snooze cancelled.");
+          const hours = Number(v[0]);
+          const reason = v[1].trim();
+          if (!(hours > 0 && hours <= 72)) return toast.error("Hours must be between 0 and 72.");
+          if (!reason) return toast.error("A reason is required.");
           const r = await apiJson(`/api/entities/${target.ip}/snooze`, { hours, reason });
           r.ok ? toast.success(`Snoozed ${target.ip} for ${hours} h.`) : toast.error(r.data.message || "Failed.");
         } else if (kind === "unsnooze") {
           const r = await apiJson(`/api/entities/${target.ip}/snooze`, undefined, "DELETE");
           r.ok ? toast.success(`Alerts from ${target.ip} are no longer muted.`) : toast.error(r.data.message || "Failed.");
         } else if (kind === "release") {
-          const code = askTotp(`RELEASE the block on ${target.ip}`);
-          if (!code) return;
-          const reason = window.prompt("Reason for releasing (recorded):", "false positive") ?? "";
+          const v = await ask(`Release the block on ${target.ip}`, [
+            { label: "6-digit authenticator code (or a backup code)", numeric: true },
+            { label: "Reason (recorded in the audit chain)", value: "false positive" },
+          ], "Release");
+          const code = (v?.[0] ?? "").trim();
+          if (code.length < 6) return toast.info("Release cancelled: an authenticator code is required.");
+          const reason = v?.[1] ?? "";
           const r = await apiJson(`/api/blocked/${target.ip}/release`, { totp_code: code, reason });
           r.ok ? toast.success(`Block on ${target.ip} released.`) : toast.error(r.data.message || "Failed.");
         } else if ((kind === "benign" || kind === "attack") && target.label) {

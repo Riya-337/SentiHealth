@@ -1207,7 +1207,7 @@ function AdminAlerts() {
       toast.info("Demo mode: no real action taken.");
       return;
     }
-    const totp_code = askTotp(`${decision === "YES" ? "APPROVE" : "DENY"} incident ${incidentId.slice(0, 8)}`);
+    const totp_code = await askTotp(`${decision === "YES" ? "APPROVE" : "DENY"} incident ${incidentId.slice(0, 8)}`);
     if (!totp_code) return;
     setDeciding((d) => ({ ...d, [incidentId]: true }));
     try {
@@ -1421,7 +1421,7 @@ function StasisPanel() {
   }, []);
 
   const act = async (incidentId: string, action: "release" | "confirm", ip: string) => {
-    const totp_code = askTotp(`${action === "release" ? "RELEASE the block on" : "CONFIRM the block on"} ${ip || "this IP"}`);
+    const totp_code = await askTotp(`${action === "release" ? "RELEASE the block on" : "CONFIRM the block on"} ${ip || "this IP"}`);
     if (!totp_code) return toast.info("Cancelled: an authenticator code is required.");
     setActing((a) => ({ ...a, [incidentId]: true }));
     try {

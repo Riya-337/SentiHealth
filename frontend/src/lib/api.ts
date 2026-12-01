@@ -101,14 +101,92 @@ export function openStream(): LazyStream {
   return new LazyStream();
 }
 
+export interface AskField {
+  label: string;
+  value?: string;
+  type?: "text" | "number";
+  numeric?: boolean;   // numeric keypad on phones (authenticator codes)
+}
+
+/**
+ * In-page dialog that replaces window.prompt: Chrome lets a user silence a page's prompts
+ * ("prevent this page from creating additional dialogs"), after which they return null at once and
+ * every action that asked for input silently stopped. Resolves to the field values, or null on cancel.
+ */
+export function ask(title: string, fields: AskField[], confirmLabel = "Confirm"): Promise<string[] | null> {
+  if (typeof document === "undefined") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const back = document.createElement("div");
+    back.className = "fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4";
+    const box = document.createElement("form");
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-labelledby", "ask-title");
+    box.className = "w-full max-w-sm space-y-3 rounded-2xl border border-border bg-card p-5 text-foreground shadow-xl";
+    const h = document.createElement("h2");
+    h.id = "ask-title";
+    h.className = "text-sm font-semibold whitespace-pre-line";
+    h.textContent = title;
+    box.appendChild(h);
+    const inputs = fields.map((f, i) => {
+      const label = document.createElement("label");
+      label.className = "block text-[12px] text-muted-foreground";
+      label.textContent = f.label;
+      const input = document.createElement("input");
+      input.id = `ask-field-${i}`;
+      input.type = f.type ?? "text";
+      input.value = f.value ?? "";
+      if (f.numeric) {
+        input.inputMode = "numeric";
+        input.autocomplete = "one-time-code";
+      }
+      input.className = "mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground";
+      label.appendChild(input);
+      box.appendChild(label);
+      return input;
+    });
+    const row = document.createElement("div");
+    row.className = "flex justify-end gap-2 pt-1";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Cancel";
+    cancel.className = "rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted";
+    const ok = document.createElement("button");
+    ok.type = "submit";
+    ok.textContent = confirmLabel;
+    ok.className = "rounded-lg bg-brand px-3 py-1.5 text-sm font-medium text-white";
+    row.append(cancel, ok);
+    box.appendChild(row);
+    back.appendChild(box);
+    const before = document.activeElement as HTMLElement | null;
+    const done = (v: string[] | null) => {
+      document.removeEventListener("keydown", onKey, true);
+      back.remove();
+      before?.focus?.();
+      resolve(v);
+    };
+    // Escape cancels; the dashboard's single-key shortcuts must not fire while typing here
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") done(null);
+      e.stopPropagation();
+    };
+    document.addEventListener("keydown", onKey, true);
+    cancel.onclick = () => done(null);
+    back.onclick = (e) => e.target === back && done(null);
+    box.onsubmit = (e) => {
+      e.preventDefault();
+      done(inputs.map((i) => i.value));
+    };
+    document.body.appendChild(back);
+    (inputs[0] ?? ok).focus();
+  });
+}
+
 /** Step-up MFA for destructive actions: the backend requires a fresh authenticator code. */
-export function askTotp(action: string): string | null {
-  const code =
-    typeof window !== "undefined"
-      ? window.prompt(`${action}\n\nEnter your 6-digit authenticator code (or a backup code):`)
-      : null;
-  const trimmed = (code ?? "").trim();
-  return trimmed.length >= 6 ? trimmed : null;
+export async function askTotp(action: string): Promise<string | null> {
+  const v = await ask(action, [{ label: "6-digit authenticator code (or a backup code)", numeric: true }]);
+  const code = (v?.[0] ?? "").trim();
+  return code.length >= 6 ? code : null;
 }
 
 const DEMO_KEY = "sentihealth.demo";
