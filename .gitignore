@@ -20,6 +20,7 @@ data/audit_chain.json
 data/audit_chain_backup.json
 data/audit_chain_pre_hardening.json
 data/audit_chain.json.tmp
+data/audit_chain.json.lock
 retraining/retraining_queue.json
 *.db
 
