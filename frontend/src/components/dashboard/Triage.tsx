@@ -125,11 +125,14 @@ const DEMO_INCIDENTS: Incident[] = [
   { id: "demo2", ip: "10.0.4.22", users: ["U0042"], start: new Date(Date.now() - 7200000).toISOString(), end: new Date(Date.now() - 6900000).toISOString(), n_events: 5, tiers: { Low: 1, Medium: 4, High: 0 }, peak_tier: "Medium", peak_score: 0.61, status: "resolved", blocked: false, snoozed: null, reason: "Medium tier. Main indicators: access-time deviation 0.9 (normal 0-0.3).", attack_types: [], shap_url: "" },
 ];
 
+const QUEUE_PREVIEW = 10;   // incidents shown before "Show all"
+
 export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: boolean }) {
   const [incidents, setIncidents] = useState<Incident[]>(isDemoMode() ? DEMO_INCIDENTS : []);
   const [cursor, setCursor] = useState(0);
   const [busy, setBusy] = useState(false);
   const [showReviewed, setShowReviewed] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   const refresh = useCallback(async () => {
     if (isDemoMode()) return;
@@ -214,7 +217,12 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || e.metaKey || e.ctrlKey) return;
       const map: Record<string, () => void> = {
-        j: () => setCursor((c) => Math.min(c + 1, rows.length - 1)),
+        j: () =>
+          setCursor((c) => {
+            const next = Math.min(c + 1, rows.length - 1);
+            if (next >= QUEUE_PREVIEW) setExpanded(true);   // never select a hidden incident
+            return next;
+          }),
         k: () => setCursor((c) => Math.max(c - 1, 0)),
         y: () => act("approve"),
         n: () => act("deny"),
@@ -256,7 +264,7 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
         <div className="rounded-xl border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">No incidents yet.</div>
       ) : (
         <ul className="divide-y divide-border/60">
-          {rows.map((inc, i) => (
+          {(expanded ? rows : rows.slice(0, QUEUE_PREVIEW)).map((inc, i) => (
             <li
               key={inc.id}
               onClick={() => setCursor(i)}
@@ -296,6 +304,16 @@ export function TriagePanel({ isAdmin, hideLow }: { isAdmin: boolean; hideLow: b
             </li>
           ))}
         </ul>
+      )}
+      {rows.length > QUEUE_PREVIEW && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          className="mt-3 w-full rounded-lg border border-border py-2 text-[12px] font-medium text-muted-foreground hover:bg-muted"
+        >
+          {expanded ? "Show the latest 10 only" : `Show all ${rows.length} incidents (${rows.length - QUEUE_PREVIEW} more)`}
+        </button>
       )}
     </section>
   );
