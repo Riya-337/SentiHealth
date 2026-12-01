@@ -245,26 +245,8 @@ def _redeem_stream_ticket(ticket: str) -> str:
     return entry[0]
 
 
-# ---------------------------------------------------------------------------
-# OTP store  (username -> {otp: str, issued_at: float})
-# OTPs expire after OTP_TTL_SECS (default 5 minutes) for replay protection.
-# ---------------------------------------------------------------------------
-
-OTP_TTL_SECS = 300   # 5 minutes
-
-_active_otps: dict[str, dict] = {}   # { username: {otp, issued_at} }
-_otps_lock = threading.Lock()
-
-
-def _otp_valid(username: str, code: str) -> bool:
-    """Return True iff the stored OTP matches `code` and has not expired."""
-    entry = _active_otps.get(username)
-    if entry is None:
-        return False
-    if time.time() - entry["issued_at"] > OTP_TTL_SECS:
-        _active_otps.pop(username, None)   # expired -- purge
-        return False
-    return entry["otp"] == code
+# Serialises MFA checks so a one-time backup code cannot be redeemed twice by parallel requests.
+_mfa_lock = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -313,8 +295,7 @@ def _verify_mfa_code(username: str, code: str, user: dict) -> bool:
         print(f"[MFA] Backup recovery code redeemed for user '{username}'. {len(backup_codes)} codes remaining.")
         return True
 
-    # Fall back to dynamic console OTP
-    return _otp_valid(username, code)
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -705,60 +686,14 @@ def api_login():
 
     is_admin = (user.get("role") == "admin")
 
-    if is_admin:
-        # Generate dynamic OTP and deliver to server console + SSE stream
-        otp = "".join([str(random.randint(0, 9)) for _ in range(6)])
-        with _otps_lock:
-            _active_otps[username] = {"otp": otp, "issued_at": time.time()}
-
-        # Primary delivery: server console (on-prem, no cloud dependency)
-        # flush=True ensures this reaches the log file even when stdout is file-buffered
-        print(
-            f"\n[SSHA MFA] Admin OTP for '{username}': {otp}\n"
-            f"  (displayed on server console -- no external channel needed)\n",
-            flush=True,
-        )
-
-        # Always write OTP directly to logs_dashboard.txt so it's visible
-        # regardless of how the process was launched (with or without stdout redirect).
-        _dashboard_log = os.path.join(LOGS_DIR, "logs_dashboard.txt")
-        try:
-            with open(_dashboard_log, "a", encoding="utf-8") as _lf:
-                _lf.write(
-                    f"\n[SENTINEL MFA] Admin OTP for '{username}': {otp}\n"
-
-                    f"  (displayed on server console -- no external channel needed)\n\n"
-                )
-        except Exception:
-            pass
-            
-        # Telegram: Send OTP to phone
-        try:
-            _get_notifier().send_alert(f"🔐 ADMIN MFA LOGIN\nUser: {username}\nOTP Code: {otp}")
-        except Exception:
-            pass
-
-        # Secondary: push to any already-open admin SSE streams (e.g. second screen)
-        _push_sse("admin_otp", {
-            "username": username,
-            "otp": otp,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        })
-
-        return jsonify({
-            "success": True,
-            "stage": "otp",
-            "username": username,
-            "is_admin": True,
-            "otp_channel": "server_console",
-        })
-
-    # Regular approved user: authenticator app if enrolled, otherwise the legacy static access code
+    # Every user, admin included, confirms with the authenticator app (or a one-time backup code).
+    # No code is generated server-side: a code in logs or on a console would make the second factor
+    # "can read the server's logs" instead of "holds the enrolled phone".
     return jsonify({
         "success": True,
         "stage": "otp",
         "username": username,
-        "is_admin": False,
+        "is_admin": is_admin,
         "otp_channel": "authenticator" if user.get("totp_secret") else "static_code",
     })
 
@@ -786,16 +721,13 @@ def api_verify_otp():
     user = users[username]
     is_admin = (user.get("role") == "admin")
 
-    if is_admin:
-        with _otps_lock:
-            valid = _verify_mfa_code(username, code, user)
-            if not valid:
-                _record_failed_attempt(username, client_ip)
-                return jsonify({"success": False, "message": "Invalid MFA TOTP or backup recovery code."}), 401
-            _active_otps.pop(username, None)
-
-    elif user.get("totp_secret"):
-        with _otps_lock:
+    if is_admin and not user.get("totp_secret"):
+        # An admin without an enrolled authenticator cannot log in (run the setup wizard or
+        # scripts/admin_mfa_recovery.py); never fall back to a weaker factor.
+        _record_failed_attempt(username, client_ip)
+        return jsonify({"success": False, "message": "No authenticator enrolled for this admin account."}), 401
+    if user.get("totp_secret"):
+        with _mfa_lock:
             if not _verify_mfa_code(username, code, user):
                 _record_failed_attempt(username, client_ip)
                 return jsonify({"success": False, "message": "Invalid authenticator or backup code."}), 401

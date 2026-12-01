@@ -305,3 +305,19 @@ def test_concurrent_chain_appends_keep_replica_in_sync(monkeypatch, tmp_path):
     assert len(primary) == len(replica) == 21          # genesis + 20, none lost
     assert [b["entry_hash"] for b in primary] == [b["entry_hash"] for b in replica]
     assert shr.verify_chain_integrity()
+
+
+def test_admin_login_needs_the_authenticator_and_leaks_no_code(client, capsys):
+    import pyotp
+    c, d = client
+    _admin_token(c, d)                                            # completes setup and enrols TOTP
+    capsys.readouterr()
+    r = c.post("/api/auth/login", json={"username": "admin", "password": "Str0ng-admin-pass!"})
+    body = r.get_json()
+    assert r.status_code == 200 and body["otp_channel"] == "authenticator"
+    out = capsys.readouterr().out
+    assert "OTP" not in out and not any(len(v) == 6 and str(v).isdigit() for v in body.values() if isinstance(v, str))
+    secret = d.load_users()["admin"]["totp_secret"]
+    wrong = next(x for x in ("000000", "111111") if x != pyotp.TOTP(secret).now())
+    assert c.post("/api/auth/verify-otp", json={"username": "admin", "code": wrong}).status_code == 401
+    assert c.post("/api/auth/verify-otp", json={"username": "admin", "code": pyotp.TOTP(secret).now()}).status_code == 200

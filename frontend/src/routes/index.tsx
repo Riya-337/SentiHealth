@@ -277,8 +277,8 @@ type Stage = "login" | "otp" | "granted" | "suspended";function LoginPage() {
       pushLog(
         data.is_admin ? "WARN" : "INFO",
         data.is_admin
-          ? "Admin MFA: enter the authenticator code or the OTP shown on the server console."
-          : "Approved context. Enter your access code.",
+          ? "Admin MFA: enter the 6-digit code from your authenticator app."
+          : "Enter the code from your authenticator app.",
       );
       return;
     }
@@ -710,8 +710,8 @@ function EmergencyOtpCard({
         </h1>
         <p className="mt-1.5 max-w-sm text-[13px] text-muted-foreground">
           {isAdmin
-            ? "A dynamic OTP has been generated on the server console (on-prem, zero-cloud)."
-            : "Please enter the static access code assigned by the administrator."}
+            ? "Enter the 6-digit code from your authenticator app, or a one-time backup code."
+            : "Enter the code from your authenticator app, or the access code from your administrator."}
         </p>
       </div>
 
