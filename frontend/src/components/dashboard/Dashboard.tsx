@@ -12,6 +12,9 @@ import { useSentinel, useMLMetrics, authHeaders, formatMTTR, type Tier, type Act
 import { apiFetch, isDemoMode, exitDemoMode, openStream, askTotp } from "@/lib/api";
 import { TriagePanel, ModelHealthCard, PrivacyToggle, MaskedIp, ApiHealth } from "@/components/dashboard/Triage";
 import { ResearchPanel } from "@/components/dashboard/ResearchPanel";
+import { EvidencePanel } from "@/components/dashboard/EvidencePanel";
+import { ApprovedUsers, EnrolDialog, type Enrol } from "@/components/dashboard/EnrolDialog";
+import { DeceptionSafetyCard } from "@/components/dashboard/DemoPanel";
 import { Link } from "@tanstack/react-router";
 import { toast, Toaster } from "sonner";
 
@@ -1804,22 +1807,33 @@ function PendingUsers() {
     return () => clearInterval(id);
   }, []);
 
+  const [enrol, setEnrol] = useState<{ username: string; data: Enrol } | null>(null);
+
   const act = async (username: string, action: "approve" | "reject") => {
     setActing((a) => ({ ...a, [username]: true }));
     try {
-      await apiFetch(`/api/admin/users/${username}/${action}`, {
+      const res = await apiFetch(`/api/admin/users/${username}/${action}`, {
         method: "POST",
         headers: authHeaders(),
       });
+      // Approving creates the user's authenticator; the QR and backup codes are in this response and nowhere else.
+      // (They used to be thrown away here, so nobody could ever scan the QR.)
+      if (action === "approve") {
+        const body = await res.json().catch(() => ({}));
+        if (res.ok && typeof body.qr_svg === "string") setEnrol({ username, data: body as Enrol });
+      }
       setUsers((u) => u.filter((x) => x.username !== username));
     } finally {
       setActing((a) => ({ ...a, [username]: false }));
     }
   };
 
-  if (users.length === 0) return null;
+  if (users.length === 0 && !enrol) return null;
 
   return (
+    <>
+    {enrol && <EnrolDialog username={enrol.username} enrol={enrol.data} title="Account approved: scan this QR" onClose={() => setEnrol(null)} />}
+    {users.length > 0 && (
     <Card>
       <CardTitle>9. Pending Registration Approvals</CardTitle>
       <ul className="space-y-2">
@@ -1852,6 +1866,8 @@ function PendingUsers() {
         ))}
       </ul>
     </Card>
+    )}
+    </>
   );
 }
 
@@ -1973,6 +1989,11 @@ export function Dashboard() {
                 <MTTRCard since={snap.lastHighAt} />
               </div>
 
+              {/* the headline claim: how rarely legitimate staff are served decoy data */}
+              <div className="mt-6">
+                <DeceptionSafetyCard />
+              </div>
+
               {/* triage queue: incidents, not single events */}
               <div className="mt-6">
                 <TriagePanel isAdmin={isAdmin} hideLow={true} />
@@ -1995,6 +2016,10 @@ export function Dashboard() {
                 <MLMetrics rows={mlRows} />
                 <AucBars rows={mlRows} />
               </div>
+              {/* what the tiers do, gate status, OpenEMR result and the studies */}
+              <div className="mt-6">
+                <EvidencePanel />
+              </div>
               {/* research: per-role conformal deception gate on CERT r4.2 */}
               <div className="mt-6">
                 <ResearchPanel />
@@ -2007,6 +2032,7 @@ export function Dashboard() {
               <AdminAlerts />
               <StasisPanel />
               <PendingUsers />
+              <ApprovedUsers />
               <ModelHealthCard />
             </div>
           )}

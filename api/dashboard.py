@@ -16,6 +16,7 @@ Changes from original:
 """
 
 import hashlib
+import math
 import hmac as _hmac
 import json
 import os
@@ -41,11 +42,11 @@ try:
 except ImportError:
     pass
 
-try:
-    import pyotp
-    _HAS_PYOTP = True
-except ImportError:
-    _HAS_PYOTP = False
+import auth_helpers as _ah
+from auth_helpers import (   # re-exported: tests, scripts/admin_mfa_recovery.py and the route modules use these names here
+    pyotp, _HAS_PYOTP, _hash_password, _check_password, _generate_totp_secret, _hash_backup_code,
+    _generate_backup_codes, _enrol_mfa, _needs_setup, DEFAULT_ADMIN_PASSWORD,
+)
 
 
 from notifications import get_notifier as _get_notifier
@@ -67,50 +68,20 @@ except ImportError:
     _has_cors = False
 
 
-# ---------------------------------------------------------------------------
-# Password hashing — PBKDF2-HMAC-SHA256 (OWASP 2023: 260 000 iterations)
-#
-# Stored format:  pbkdf2:sha256:<iterations>:<salt_hex>:<key_hex>
-# Legacy plaintext passwords (no "pbkdf2:" prefix) are accepted on login and
-# transparently upgraded to the hashed form so existing users aren't locked out.
-# ---------------------------------------------------------------------------
-
-_PBKDF2_ITERS = 260_000
-_PBKDF2_ALGO  = 'sha256'
-
-
-def _hash_password(password: str) -> str:
-    """Return a PBKDF2-HMAC-SHA256 hash string for `password`."""
-    salt = secrets.token_bytes(16)
-    key  = hashlib.pbkdf2_hmac(_PBKDF2_ALGO, password.encode('utf-8'), salt, _PBKDF2_ITERS)
-    return f"pbkdf2:{_PBKDF2_ALGO}:{_PBKDF2_ITERS}:{salt.hex()}:{key.hex()}"
-
-
-def _check_password(password: str, stored: str) -> bool:
-    """Verify `password` against `stored`.  Handles both hashed and legacy
-    plaintext stored values (plaintext support removed after first login upgrade).
-    """
-    if not stored:
-        return False
-    if not stored.startswith('pbkdf2:'):
-        # Legacy plaintext — constant-time compare to prevent timing attacks
-        return _hmac.compare_digest(stored.encode('utf-8'), password.encode('utf-8'))
-    try:
-        _prefix, algo, iters_str, salt_hex, key_hex = stored.split(':', 4)
-        salt        = bytes.fromhex(salt_hex)
-        expected    = bytes.fromhex(key_hex)
-        iters       = int(iters_str)
-        candidate   = hashlib.pbkdf2_hmac(algo, password.encode('utf-8'), salt, iters)
-        return _hmac.compare_digest(expected, candidate)
-    except Exception:
-        return False
-
 
 # ---------------------------------------------------------------------------
 # App init
 # ---------------------------------------------------------------------------
 
 app = Flask(__name__)
+# Behind a reverse proxy or tunnel every request arrives from the proxy's address, so the per-IP rate
+# limits and lockouts would treat all users as one. Set SENTIHEALTH_TRUSTED_PROXY_HOPS to the number of
+# proxies in front of this app (1 for nginx or ngrok) to read the client address from X-Forwarded-For.
+# Leave it at 0 when clients connect directly: the header is then ignored, so it cannot be forged.
+_PROXY_HOPS = int(os.environ.get("SENTIHEALTH_TRUSTED_PROXY_HOPS", "0") or 0)
+if _PROXY_HOPS > 0:
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=_PROXY_HOPS)
 # Browsers may call the API only from these origins (the dashboard's dev server, a local build, and
 # whatever SENTIHEALTH_ALLOWED_ORIGINS adds, e.g. the Vercel site). No wildcard.
 _ALLOWED_ORIGINS = [o.strip() for o in os.environ.get(
@@ -141,24 +112,25 @@ def _get_session(token: str) -> dict | None:
 # ---------------------------------------------------------------------------
 # Per-IP rate limiting for API routes and a small JSON body validator
 # ---------------------------------------------------------------------------
-_rl_buckets: dict[tuple[str, str], list[float]] = {}
-_rl_lock = threading.Lock()
+_MAX_PENDING_REGISTRATIONS = int(os.environ.get("SENTIHEALTH_MAX_PENDING_REGISTRATIONS", "25"))
+def _rate_limit_db() -> str:
+    import _paths
+    return _paths.APP_DB   # read at call time, so a test (or a deployment) can point it elsewhere
+
+
+# Per-client request limits live in SQLite (security/rate_limit_store.py): they survive a restart and are
+# shared by all workers. `_rl_buckets.clear()` forgets them (used by the tests).
+from rate_limit_store import RateLimitStore as _RateLimitStore
+_rl_buckets = _RateLimitStore(_rate_limit_db)
 
 
 def _rate_limit(per_minute: int):
-    """Allow at most per_minute calls of the decorated route per client IP."""
+    """Allow at most per_minute calls of the decorated route per client IP, per minute."""
     def decorator(fn):
         @wraps(fn)
         def wrapper(*args, **kwargs):
-            key = (fn.__name__, request.remote_addr or "?")
-            now = time.time()
-            with _rl_lock:
-                hist = [t for t in _rl_buckets.get(key, []) if now - t < 60]
-                if len(hist) >= per_minute:
-                    _rl_buckets[key] = hist
-                    return jsonify({"success": False, "message": "Too many requests; try again in a minute."}), 429
-                hist.append(now)
-                _rl_buckets[key] = hist
+            if not _rl_buckets.allow(f"{fn.__name__}|{request.remote_addr or '?'}", per_minute):
+                return jsonify({"success": False, "message": "Too many requests; try again in a minute."}), 429
             return fn(*args, **kwargs)
         return wrapper
     return decorator
@@ -253,21 +225,6 @@ _mfa_lock = threading.Lock()
 # TOTP & Backup Code MFA Helpers
 # ---------------------------------------------------------------------------
 
-def _generate_totp_secret() -> str:
-    if _HAS_PYOTP:
-        return pyotp.random_base32()
-    return secrets.token_hex(16)
-
-
-def _hash_backup_code(code: str) -> str:
-    return hashlib.sha256(code.encode('utf-8')).hexdigest()
-
-
-def _generate_backup_codes(count: int = 8) -> tuple[list[str], list[str]]:
-    raw_codes = [f"{secrets.randbelow(100000000):08d}" for _ in range(count)]
-    hashed_codes = [_hash_backup_code(c) for c in raw_codes]
-    return raw_codes, hashed_codes
-
 
 def _verify_mfa_code(username: str, code: str, user: dict) -> bool:
     """Verify code against TOTP, backup recovery codes, or dynamic OTP."""
@@ -285,10 +242,12 @@ def _verify_mfa_code(username: str, code: str, user: dict) -> bool:
 
     # Check emergency backup recovery codes (hashed)
     code_hash = _hash_backup_code(code)
-    backup_codes = list(user.get("mfa_backup_codes", []))
+    # Re-read the account under the caller's _mfa_lock: `user` was loaded before the lock, so a parallel request
+    # that redeemed the same code a moment ago would still show it as unused (double redemption).
+    users = load_users()
+    backup_codes = list((users.get(username) or user).get("mfa_backup_codes", []))
     if code_hash in backup_codes:
         backup_codes.remove(code_hash)
-        users = load_users()
         if username in users:
             users[username]["mfa_backup_codes"] = backup_codes
             save_users(users)
@@ -303,34 +262,37 @@ def _verify_mfa_code(username: str, code: str, user: dict) -> bool:
 # ---------------------------------------------------------------------------
 
 _users_lock = threading.Lock()
-USERS_HMAC_FILE = _p("data", ".users.json.hmac")
+
+
+def _users_db_path() -> str:
+    """The SQLite file next to the (legacy) users.json path: data/users.db."""
+    return os.path.splitext(USERS_FILE)[0] + ".db"
+
+
+def _log_tamper(msg: str) -> None:
+    print(f"\033[91m{msg}\033[0m", flush=True)
+    try:
+        os.makedirs(LOGS_DIR, exist_ok=True)
+        with open(TAMPER_ALERTS, "a") as af:
+            af.write(f"{datetime.now(timezone.utc).isoformat()} -- {msg}\n")
+    except OSError:
+        pass
+
+
+def _user_store():
+    from scoring_matrix import SESSION_SECRET
+    from user_store import UserStore
+    store = UserStore(_users_db_path(), SESSION_SECRET, on_tamper=_log_tamper)
+    n = store.import_json(USERS_FILE)   # one-time: accounts from the old users.json
+    if n:
+        print(f"[AUTH] Imported {n} account(s) from {USERS_FILE} into {_users_db_path()}.", flush=True)
+    return store
 
 
 def load_users() -> dict:
     with _users_lock:
-        if not os.path.exists(USERS_FILE):
-            return {}
         try:
-            with open(USERS_FILE, "rb") as f:
-                content_bytes = f.read()
-
-            # Verify HMAC signature to detect out-of-band tampering
-            if os.path.exists(USERS_HMAC_FILE):
-                try:
-                    with open(USERS_HMAC_FILE, "r") as hf:
-                        stored_hmac = hf.read().strip()
-                    from scoring_matrix import SESSION_SECRET
-                    computed_hmac = _hmac.new(SESSION_SECRET, content_bytes, hashlib.sha256).hexdigest()
-                    if not _hmac.compare_digest(stored_hmac, computed_hmac):
-                        msg = f"[USERS.JSON TAMPERING DETECTED] Out-of-band edit to {USERS_FILE} detected!"
-                        print(f"\033[91m{msg}\033[0m", flush=True)
-                        os.makedirs(LOGS_DIR, exist_ok=True)
-                        with open(TAMPER_ALERTS, "a") as af:
-                            af.write(f"{datetime.now(timezone.utc).isoformat()} -- {msg}\n")
-                except Exception as hexc:
-                    print(f"[AUTH WARNING] HMAC verification check error: {hexc}")
-
-            return json.loads(content_bytes.decode('utf-8'))
+            return _user_store().load()
         except Exception as e:
             print(f"[AUTH] Error loading users: {e}")
             return {}
@@ -339,27 +301,24 @@ def load_users() -> dict:
 def save_users(users: dict) -> bool:
     with _users_lock:
         try:
-            os.makedirs(DATA_DIR, exist_ok=True)
-            content_str = json.dumps(users, indent=2)
-            content_bytes = content_str.encode('utf-8')
-            with open(USERS_FILE, "wb") as f:
-                f.write(content_bytes)
-
-            from scoring_matrix import SESSION_SECRET
-            computed_hmac = _hmac.new(SESSION_SECRET, content_bytes, hashlib.sha256).hexdigest()
-            with open(USERS_HMAC_FILE, "w") as hf:
-                hf.write(computed_hmac)
+            _user_store().save(users)
             return True
         except Exception as e:
             print(f"[AUTH] Error saving users: {e}")
             return False
 
 
-
 def init_db():
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(LOGS_DIR, exist_ok=True)
     users = load_users()
+    migrated = False
+    for _name, _u in users.items():   # one-time: hash any password still stored in plaintext
+        if isinstance(_u, dict) and _u.get("password") and not str(_u["password"]).startswith("pbkdf2:"):
+            _u["password"] = _hash_password(str(_u["password"]))
+            migrated = True
+    if migrated:
+        save_users(users)
     if not users or "admin" not in users:
         totp_secret = _generate_totp_secret()
         raw_codes, hashed_codes = _generate_backup_codes(8)
@@ -395,6 +354,11 @@ def init_db():
                 flush=True,
             )
 
+    if _needs_setup(load_users()):
+        token = _issue_setup_token()
+        print(f"\n[SETUP] First run: open the website's /setup page and enter this one-time setup code:\n"
+              f"        {token}\n", flush=True)
+
 
 # ---------------------------------------------------------------------------
 # SSE -- push real-time alerts to connected admin browsers
@@ -416,76 +380,14 @@ def _push_sse(event_type: str, data: dict):
                 pass
 
 
-# ---------------------------------------------------------------------------
-# Auth routes
-# ---------------------------------------------------------------------------
-
-@app.route("/api/auth/register", methods=["POST"])
-@_rate_limit(5)
-def api_register():
-    data, err = _json_body({"username": (str, 64, True), "password": (str, 256, True)})
-    if err:
-        return err
-    username = data["username"]
-    password = data["password"]
-    if not re.fullmatch(r"[A-Za-z0-9._@-]{3,64}", username):
-        return jsonify({"success": False, "message": "Username: 3-64 letters, digits, . _ @ -"}), 400
-    if len(password) < 10:
-        return jsonify({"success": False, "message": "Password must be at least 10 characters."}), 400
-
-    users = load_users()
-    if username in users:
-        return jsonify({"success": False, "message": "Username already exists."}), 400
-
-    # Custodian: pseudonymize the requester IP before writing to the pending log
-    try:
-        from privacy.pseudonymize import tokenize as _tok
-        logged_ip = _tok(request.remote_addr or "unknown")
-    except Exception:
-        logged_ip = "unknown"
-
-    users[username] = {
-        "password": _hash_password(password),   # PBKDF2-HMAC-SHA256; never store plaintext
-        "role": "user",
-        "status": "pending",
-        "access_code": None,
-        "requested_at": datetime.now(timezone.utc).isoformat(),
-        "request_ip_token": logged_ip,   # pseudonymized -- real IP not stored
-    }
-    save_users(users)
-
-    # Notify all active admin dashboard sessions via SSE
-    _push_sse("registration_request", {
-        "username": username,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    })
-
-    try:
-        _get_notifier().send_alert(
-            f"📋 NEW ACCOUNT REQUEST\n"
-            f"Username: {username}\n"
-            f"Time: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}\n"
-            f"→ Open the admin dashboard to approve or reject."
-        )
-    except Exception:
-        pass
-
-    print(
-        f"\n[SENTINEL REGISTRATION] New request from '{username}' "
-
-        f"(IP token: {logged_ip[:8]}...)\n"
-        f"  -> Approve via dashboard /api/admin/users/{username}/approve\n"
-    )
-    return jsonify({
-        "success": True,
-        "message": "Registration submitted. Awaiting administrator approval via the dashboard.",
-    })
-
 
 # ---------------------------------------------------------------------------
 # Rate Limiting & Account Lockout Tracker (5 failed attempts in 15 mins)
 # ---------------------------------------------------------------------------
-_failed_login_attempts: dict[str, list[float]] = {}
+from rate_limit_store import FailedAttemptStore as _FailedAttemptStore
+from rate_limit_store import PendingLoginStore as _PendingLoginStore
+_pending_logins = _PendingLoginStore(_rate_limit_db)    # password step passed, second factor still due
+_failed_login_attempts = _FailedAttemptStore(_rate_limit_db)   # SQLite: survives a restart, shared by workers
 _failed_attempts_lock = threading.Lock()
 _MAX_FAILED_ATTEMPTS = 5
 _LOCKOUT_WINDOW_SEC = 900  # 15 minutes
@@ -563,9 +465,8 @@ def _is_rate_limited_or_locked(username: str, ip: str) -> tuple[bool, str]:
     # 2. Check in-memory rolling window (5 failures in 15 mins)
     with _failed_attempts_lock:
         for key in (username, ip):
-            if key and key in _failed_login_attempts:
-                recent = [t for t in _failed_login_attempts[key] if now - t < _LOCKOUT_WINDOW_SEC]
-                _failed_login_attempts[key] = recent
+            if key:
+                recent = _failed_login_attempts.recent(key, _LOCKOUT_WINDOW_SEC, now)
                 if len(recent) >= _MAX_FAILED_ATTEMPTS:
                     _lock_account_persistent(username, ip, f"Excessive failed authentication attempts ({len(recent)} in 15m)")
                     return True, "Account locked due to 5 consecutive failed login attempts. Try again in 15 minutes or use recovery."
@@ -577,18 +478,13 @@ def _record_failed_attempt(username: str, ip: str):
     """Record a failed login/OTP attempt."""
     now = time.time()
     with _failed_attempts_lock:
-        for key in (username, ip):
-            if key:
-                if key not in _failed_login_attempts:
-                    _failed_login_attempts[key] = []
-                _failed_login_attempts[key].append(now)
+        _failed_login_attempts.add((username, ip), now)
 
 
 def _record_success_attempt(username: str, ip: str):
     """Clear failed attempts on successful login."""
     with _failed_attempts_lock:
-        _failed_login_attempts.pop(username, None)
-        _failed_login_attempts.pop(ip, None)
+        _failed_login_attempts.forget((username, ip))
 
 
 def _lock_account_persistent(username: str, ip: str, reason: str):
@@ -641,674 +537,9 @@ def apply_security_headers(response):
     return response
 
 
-@app.route("/api/auth/login", methods=["POST"])
-@_rate_limit(20)
-def api_login():
-    data, err = _json_body({"username": (str, 64, True), "password": (str, 256, True)})
-    if err:
-        return err
-    username = data["username"]
-    password = data["password"]
-    client_ip = request.remote_addr or "127.0.0.1"
 
-    # ── Check Rate Limiting & Account Lockout ─────────────────────────────
-    is_locked, lock_msg = _is_rate_limited_or_locked(username, client_ip)
-    if is_locked:
-        return jsonify({"success": False, "message": lock_msg}), 429
 
-    users = load_users()
-    if username not in users:
-        _record_failed_attempt(username, client_ip)
-        return jsonify({"success": False, "message": "Invalid username or password."}), 401
 
-    user = users[username]
-    if not _check_password(password, user["password"]):
-        _record_failed_attempt(username, client_ip)
-        return jsonify({"success": False, "message": "Invalid username or password."}), 401
-
-
-    # Transparently upgrade plaintext passwords to PBKDF2 on first successful login
-    if not user["password"].startswith("pbkdf2:"):
-        user["password"] = _hash_password(password)
-        users[username]  = user
-        save_users(users)
-
-    if user["status"] == "pending":
-        return jsonify({
-            "success": False,
-            "message": "Your registration is pending administrator approval.",
-        }), 403
-    if user["status"] == "rejected":
-        return jsonify({
-            "success": False,
-            "message": "Your registration request was rejected by the administrator.",
-        }), 403
-
-    is_admin = (user.get("role") == "admin")
-
-    # Every user, admin included, confirms with the authenticator app (or a one-time backup code).
-    # No code is generated server-side: a code in logs or on a console would make the second factor
-    # "can read the server's logs" instead of "holds the enrolled phone".
-    return jsonify({
-        "success": True,
-        "stage": "otp",
-        "username": username,
-        "is_admin": is_admin,
-        "otp_channel": "authenticator" if user.get("totp_secret") else "static_code",
-    })
-
-
-@app.route("/api/auth/verify-otp", methods=["POST"])
-@_rate_limit(20)
-def api_verify_otp():
-    data, err = _json_body({"username": (str, 64, True), "code": (str, 16, True)})
-    if err:
-        return err
-    username = data["username"]
-    code = data["code"]
-    client_ip = request.remote_addr or "127.0.0.1"
-
-    # ── Check Rate Limiting & Account Lockout ─────────────────────────────
-    is_locked, lock_msg = _is_rate_limited_or_locked(username, client_ip)
-    if is_locked:
-        return jsonify({"success": False, "message": lock_msg}), 429
-
-    users = load_users()
-    if username not in users:
-        _record_failed_attempt(username, client_ip)
-        return jsonify({"success": False, "message": "User not found."}), 404
-
-    user = users[username]
-    is_admin = (user.get("role") == "admin")
-
-    if is_admin and not user.get("totp_secret"):
-        # An admin without an enrolled authenticator cannot log in (run the setup wizard or
-        # scripts/admin_mfa_recovery.py); never fall back to a weaker factor.
-        _record_failed_attempt(username, client_ip)
-        return jsonify({"success": False, "message": "No authenticator enrolled for this admin account."}), 401
-    if user.get("totp_secret"):
-        with _mfa_lock:
-            if not _verify_mfa_code(username, code, user):
-                _record_failed_attempt(username, client_ip)
-                return jsonify({"success": False, "message": "Invalid authenticator or backup code."}), 401
-    else:
-        expected = user.get("access_code")
-        if not expected or not _hmac.compare_digest(str(expected), code):
-            _record_failed_attempt(username, client_ip)
-            return jsonify({"success": False, "message": "Incorrect access code."}), 401
-
-    _record_success_attempt(username, client_ip)
-    token = _create_session(username, is_admin)
-    return jsonify({
-        "success": True,
-        "token": token,
-        "username": username,
-        "is_admin": is_admin,
-        "client_ip": client_ip,  # the address the server saw; the browser cannot know its own IP
-    })
-
-
-
-# ---------------------------------------------------------------------------
-# Core sentinel data routes (auth required -- custodian gate)
-# ---------------------------------------------------------------------------
-
-@app.route("/api/status")
-@_require_auth()
-def api_status():
-    """
-    Real IP addresses and threat data -- authenticated admins only.
-    This is the custodian gate: unauthenticated callers receive 401.
-    """
-    state = get_system_state()
-
-    # Ensure these keys are always present even if an older cached module
-    # omitted them — compute directly here as a safety net.
-    if "total_threat_count" not in state or "all_tier_counts" not in state:
-        _all_tiers = {"High": 0, "Medium": 0, "Low": 0}
-        _total = 0
-        if os.path.exists(THREAT_LOG):
-            with open(THREAT_LOG, "r") as _f:
-                _lines = [json.loads(_l) for _l in _f if _l.strip()]
-            _total = len(_lines)
-            for _e in _lines:
-                _t = _e.get("tier", "")
-                if _t in _all_tiers:
-                    _all_tiers[_t] += 1
-        state["total_threat_count"] = _total
-        state["all_tier_counts"] = _all_tiers
-
-    return jsonify(state)
-
-
-@app.route("/api/metrics")
-@_require_auth()
-def api_metrics():
-    metrics_file = _p("evaluation", "evaluation_metrics.json")
-    if not os.path.exists(metrics_file):
-        return jsonify([])
-    with open(metrics_file, "r") as f:
-        return jsonify(json.load(f))
-
-
-# ---------------------------------------------------------------------------
-# MFA enrolment (QR code), first-run setup wizard, logout, stream tickets
-# ---------------------------------------------------------------------------
-DEFAULT_ADMIN_PASSWORD = "adminpass123"
-
-
-def _qr_svg(text: str) -> str:
-    try:
-        import segno
-        return segno.make(text, error="m").svg_inline(scale=5, dark="#111827", light=None)
-    except Exception:
-        return ""
-
-
-def _enrol_mfa(username: str, user: dict) -> dict:
-    """Generate a fresh TOTP secret and backup codes for the user record (caller saves)."""
-    secret = _generate_totp_secret()
-    raw_codes, hashed = _generate_backup_codes(8)
-    user["totp_secret"] = secret
-    user["mfa_backup_codes"] = hashed
-    uri = pyotp.TOTP(secret).provisioning_uri(name=username, issuer_name="SentiHealth") if _HAS_PYOTP else ""
-    return {"otpauth_uri": uri, "qr_svg": _qr_svg(uri) if uri else "", "backup_codes": raw_codes, "totp_secret": secret}
-
-
-def _needs_setup(users: dict) -> bool:
-    admin = users.get("admin")
-    if not admin:
-        return True
-    if admin.get("setup_complete"):
-        return False
-    return _check_password(DEFAULT_ADMIN_PASSWORD, admin.get("password", ""))
-
-
-@app.route("/api/setup/status")
-@_rate_limit(60)
-def api_setup_status():
-    return jsonify({"needs_setup": _needs_setup(load_users())})
-
-
-@app.route("/api/setup/complete", methods=["POST"])
-@_rate_limit(5)
-def api_setup_complete():
-    """First run only: set the admin password and show the authenticator QR + backup codes once.
-    Refused as soon as the default password has been changed."""
-    users = load_users()
-    if not _needs_setup(users):
-        return jsonify({"success": False, "message": "Setup is already complete."}), 403
-    data, err = _json_body({"password": (str, 256, True)})
-    if err:
-        return err
-    if len(data["password"]) < 12 or data["password"] == DEFAULT_ADMIN_PASSWORD:
-        return jsonify({"success": False, "message": "Choose a new password of at least 12 characters."}), 400
-    admin = users.setdefault("admin", {"role": "admin", "status": "approved", "access_code": None})
-    admin["password"] = _hash_password(data["password"])
-    enrol = _enrol_mfa("admin", admin)
-    admin["setup_complete"] = True
-    admin["setup_at"] = datetime.now(timezone.utc).isoformat()
-    save_users(users)
-    _log_to_file("[SETUP] Admin password set and TOTP enrolled through the setup wizard.")
-    return jsonify({"success": True, **enrol})
-
-
-@app.route("/api/admin/users/<username>/mfa/reset", methods=["POST"])
-@_rate_limit(10)
-@_require_auth(admin_only=True)
-def api_admin_reset_mfa(username: str):
-    """Re-enrol a user (lost phone). Shows a new QR once; old codes stop working."""
-    users = load_users()
-    if username not in users:
-        return jsonify({"success": False, "message": "User not found."}), 404
-    enrol = _enrol_mfa(username, users[username])
-    save_users(users)
-    _log_to_file(f"[MFA] '{request.session.get('username')}' reset MFA for '{username}'.")
-    return jsonify({"success": True, "username": username, **enrol})
-
-
-@app.route("/api/auth/logout", methods=["POST"])
-@_require_auth()
-def api_logout():
-    auth = request.headers.get("Authorization", "")
-    _session_store.delete(auth[7:].strip() if auth.startswith("Bearer ") else "")
-    return jsonify({"success": True})
-
-
-@app.route("/api/stream/ticket", methods=["POST"])
-@_rate_limit(30)
-@_require_auth()
-def api_stream_ticket():
-    auth = request.headers.get("Authorization", "")
-    return jsonify({"ticket": _issue_stream_ticket(auth[7:].strip()), "ttl_sec": STREAM_TICKET_TTL_SEC})
-
-
-@app.route("/healthz")
-def healthz():
-    return jsonify({"status": "ok", "service": "dashboard", "time": datetime.now(timezone.utc).isoformat(timespec="seconds")})
-
-
-# ---------------------------------------------------------------------------
-# SSHA Alert Authorization routes (admin only)
-# ---------------------------------------------------------------------------
-
-@app.route("/api/alerts", methods=["GET"])
-@_require_auth(admin_only=True)
-def api_list_alerts():
-    """Return pending SSHA authorization challenges + recent alert queue."""
-    from notifications.sentinel_notifier import list_pending
-
-    pending = list_pending()
-
-    recent_alerts = []
-    if os.path.exists(ALERT_QUEUE):
-        with open(ALERT_QUEUE, "r") as f:
-            lines = [l.strip() for l in f if l.strip()]
-        for line in reversed(lines[-50:]):
-            try:
-                recent_alerts.append(json.loads(line))
-            except Exception:
-                pass
-
-    return jsonify({
-        "pending_challenges": pending,
-        "recent_alerts": recent_alerts[:20],
-    })
-
-
-@app.route("/api/alerts/<incident_id>/respond", methods=["POST"])
-@_rate_limit(30)
-@_require_auth(admin_only=True)
-def api_respond_alert(incident_id: str):
-    """Admin approves or denies a High-tier threat authorization challenge.
-    Enforces step-up MFA confirmation: totp_code or code is required in body.
-    """
-    from notifications.sentinel_notifier import resolve_challenge
-
-    data, err = _json_body({"decision": (str, 8, True), "totp_code": (str, 16, False), "code": (str, 16, False)})
-    if err:
-        return err
-    decision = data["decision"].upper()
-    if decision not in ("YES", "IGNORE", "DENY"):
-        return jsonify({"success": False, "message": "decision must be YES, IGNORE, or DENY"}), 400
-
-    totp_code = (data.get("totp_code") or data.get("code") or "").strip()
-    admin_user = request.session.get("username", "admin")
-    users = load_users()
-    admin_data = users.get(admin_user, {})
-
-    if not totp_code or not _verify_mfa_code(admin_user, totp_code, admin_data):
-        return jsonify({
-            "success": False,
-            "message": "Step-up MFA authorization failed. Valid TOTP or backup recovery code is required.",
-        }), 401
-
-    resolved = resolve_challenge(incident_id, decision)
-    if not resolved:
-        return jsonify({
-            "success": False,
-            "message": "Challenge not found or already resolved.",
-        }), 404
-
-    print(
-        f"\n[SENTINEL AUTH] Admin '{admin_user}' resolved challenge {incident_id[:8]} -> {decision} (MFA Verified)\n"
-
-    )
-    return jsonify({"success": True, "decision": decision, "incident_id": incident_id})
-
-
-
-# ---------------------------------------------------------------------------
-# Stasis queue — expired/auto-locked challenges the admin can still review
-# ---------------------------------------------------------------------------
-
-@app.route("/api/alerts/stasis", methods=["GET"])
-@_require_auth(admin_only=True)
-def api_stasis_list():
-    """
-    Return all challenges that expired (90s window elapsed) and were auto-locked.
-    The admin can retroactively request forensics generation or dismiss them.
-    """
-    from notifications.sentinel_notifier import list_stasis
-    items = list_stasis()
-    return jsonify({"stasis": items})
-
-
-@app.route("/api/alerts/<incident_id>/retroactive", methods=["POST"])
-@_rate_limit(30)
-@_require_auth(admin_only=True)
-def api_retroactive_action(incident_id: str):
-    """
-    Admin retroactively acts on an auto-locked (stasis) threat.
-
-    Body: {"action": "release" | "confirm"}
-
-    release — Admin decides to restore access for this IP.
-              Removes the IP from blocked_ips.json, updates threat_log to
-              "admin_released", generates a forensic report, and pushes SSE.
-
-    confirm — Admin confirms the auto-lock was correct; IP stays blocked.
-              Marks the challenge as reviewed and pushes SSE.
-    """
-    from notifications.sentinel_notifier import resolve_challenge, _read_challenges
-
-    data, err = _json_body({"action": (str, 16, True), "totp_code": (str, 16, True), "reason": (str, 300, False)})
-    if err:
-        return err
-    action = data["action"].lower()
-    if action not in ("release", "confirm"):
-        return jsonify({"success": False, "message": "action must be 'release' or 'confirm'"}), 400
-    admin = request.session.get("username", "unknown")
-    # same step-up as the triage queue: undoing or confirming a block is a security decision
-    if not _verify_mfa_code(admin, data["totp_code"], load_users().get(admin, {})):
-        return jsonify({"success": False, "message": "Step-up MFA failed."}), 401
-    if not resolve_challenge(incident_id, "RELEASE" if action == "release" else "CONFIRM_BLOCK", allow_expired=True):
-        return jsonify({"success": False, "message": "Stasis challenge not found or already reviewed."}), 404
-    ip = (_read_challenges().get(incident_id, {}).get("metadata") or {}).get("ip", "")
-
-    if action == "release":
-        if not ip:
-            return jsonify({"success": False, "message": "This older alert has no IP recorded; release the block from the triage queue."}), 409
-        removed, fw = _release_ip(ip, admin, data.get("reason") or "released from stasis review")
-        _push_sse("stasis_resolved", {"incident_id": incident_id, "action": "released", "ip": ip, "reviewed_by": admin})
-        return jsonify({"success": True, "action": "released", "ip": ip, "incident_id": incident_id, "removed_from_blocklist": removed})
-
-    _audit_admin("confirm_block", {"ip": ip, "incident_id": incident_id})
-    _push_sse("stasis_resolved", {"incident_id": incident_id, "action": "confirmed_block", "ip": ip, "reviewed_by": admin})
-    _log_to_file(f"[SENTINEL RETROACTIVE] Admin '{admin}' confirmed block on IP {ip or 'unknown'} (incident {incident_id[:8]})")
-    return jsonify({"success": True, "action": "confirmed_block", "ip": ip, "incident_id": incident_id})
-
-
-# ---------------------------------------------------------------------------
-# Admin user management (admin only)
-# ---------------------------------------------------------------------------
-
-@app.route("/api/admin/users", methods=["GET"])
-@_require_auth(admin_only=True)
-def api_admin_list_users():
-    users = load_users()
-    result = []
-    for uname, udata in users.items():
-        result.append({
-            "username": uname,
-            "role": udata.get("role", "user"),
-            "status": udata.get("status", "unknown"),
-            "requested_at": udata.get("requested_at", ""),
-        })
-    return jsonify(result)
-
-
-@app.route("/api/admin/users/<username>/approve", methods=["POST"])
-@_require_auth(admin_only=True)
-def api_admin_approve_user(username: str):
-    users = load_users()
-    if username not in users:
-        return jsonify({"success": False, "message": "User not found."}), 404
-    if users[username]["status"] != "pending":
-        return jsonify({"success": False, "message": f"User is already {users[username]['status']}."}), 400
-
-    enrol = _enrol_mfa(username, users[username])
-    users[username]["status"] = "approved"
-    users[username]["access_code"] = None
-    save_users(users)
-
-    admin = request.session.get("username", "unknown")
-    print(f"\n[AUTH] Admin '{admin}' approved user '{username}'; TOTP enrolment generated (show the QR to the user in person).\n")
-    _push_sse("user_approved", {"username": username})
-
-    try:
-        _get_notifier().send_alert(f"✅ ACCOUNT APPROVED\nUsername: {username}\nApproved by: {admin}\n→ The user must scan the enrolment QR shown on the admin dashboard.")
-    except Exception:
-        pass
-
-    return jsonify({"success": True, "username": username, **enrol})
-
-
-@app.route("/api/admin/users/<username>/reject", methods=["POST"])
-@_require_auth(admin_only=True)
-def api_admin_reject_user(username: str):
-    users = load_users()
-    if username not in users:
-        return jsonify({"success": False, "message": "User not found."}), 404
-
-    users[username]["status"] = "rejected"
-    save_users(users)
-    admin = request.session.get("username", "unknown")
-    print(f"\n[AUTH] Admin '{admin}' rejected user '{username}'.\n")
-
-    try:
-        _get_notifier().send_alert(
-            f"❌ ACCOUNT REJECTED\n"
-            f"Username: {username}\n"
-            f"Rejected by: {admin}"
-        )
-    except Exception:
-        pass
-
-    return jsonify({"success": True, "username": username})
-
-
-# ---------------------------------------------------------------------------
-# SHAP chart serving (admin only -- behind the custodian gate)
-# ---------------------------------------------------------------------------
-
-@app.route("/api/shap/<filename>")
-@_require_auth(admin_only=True)
-def api_shap_image(filename: str):
-    """Serve a SHAP PNG chart to authenticated admins only."""
-    # Sanitize: only allow simple filenames, no path traversal
-    if "/" in filename or "\\" in filename or ".." in filename:
-        return jsonify({"error": "invalid filename"}), 400
-    path = _p("logs", filename)
-    if not os.path.exists(path):
-        return jsonify({"error": "not found"}), 404
-    return send_file(path, mimetype="image/png")
-
-
-# ---------------------------------------------------------------------------
-# Mirage deception status (admin only)
-# ---------------------------------------------------------------------------
-
-@app.route("/api/deception/status", methods=["GET"])
-@_require_auth(admin_only=True)
-def api_deception_status():
-    """Return active Mirage deception sessions and canary registry summary."""
-    canary_count = 0
-    if os.path.exists(CANARY_LOG):
-        with open(CANARY_LOG, "r") as f:
-            canary_count = sum(1 for l in f if l.strip())
-
-    return jsonify({
-        "deception_enabled": _get_deception_policy().get("deception_enabled", True),
-        "activation_threshold": _get_deception_policy().get("activation_threshold", 0.55),
-        "full_decoy_threshold": _get_deception_policy().get("full_decoy_threshold", 0.75),
-        "canaries_minted": canary_count,
-        "description": (
-            "Mirage serves synthetic decoy patient records to confirmed attackers. "
-            "Each record carries a canary token. If a token surfaces in a data breach "
-            "disclosure, the breach is traced back to this deployment."
-        ),
-    })
-
-
-def _get_deception_policy() -> dict:
-    path = _p("config", "deception_policy.json")
-    if not os.path.exists(path):
-        return {}
-    try:
-        with open(path) as f:
-            return json.load(f)
-    except Exception:
-        return {}
-
-
-# ---------------------------------------------------------------------------
-# SSE stream (auth required)
-# ---------------------------------------------------------------------------
-
-@app.route("/api/stream")
-@_require_auth()
-def api_stream():
-    """Server-Sent Events stream for real-time alerts pushed to the dashboard."""
-    import queue
-
-    q: queue.Queue = queue.Queue()
-    with _sse_lock:
-        _sse_clients.append(q)
-
-    def generate():
-        try:
-            yield "event: connected\ndata: {}\n\n"
-            while True:
-                try:
-                    msg = q.get(timeout=30)
-                    yield msg
-                except Exception:
-                    yield "event: heartbeat\ndata: {}\n\n"
-        finally:
-            with _sse_lock:
-                try:
-                    _sse_clients.remove(q)
-                except ValueError:
-                    pass
-
-    return Response(
-        stream_with_context(generate()),
-        content_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
-    )
-
-
-# ---------------------------------------------------------------------------
-# Legacy threat-coordination routes (used by self_healing_responder via HTTP)
-# Kept for backward compatibility; internally bridged to SSHA.
-# ---------------------------------------------------------------------------
-
-_threat_await_active = False
-_threat_approval_status = "PENDING"
-_threat_await_start = 0.0
-_threat_await_timeout = 90.0
-_threat_coord_lock = threading.Lock()
-
-
-@app.route("/api/telegram/start-threat-await", methods=["POST"])
-def api_start_threat_await():
-    global _threat_await_active, _threat_approval_status, _threat_await_start, _threat_await_timeout
-    data = request.json or {}
-    with _threat_coord_lock:
-        _threat_await_timeout = data.get("timeout", 90.0)
-        _threat_await_start = time.time()
-        _threat_await_active = True
-        _threat_approval_status = "PENDING"
-    return jsonify({"success": True})
-
-
-@app.route("/api/telegram/threat-status", methods=["GET"])
-def api_threat_status():
-    global _threat_await_active, _threat_approval_status
-    with _threat_coord_lock:
-        if _threat_await_active and (time.time() - _threat_await_start > _threat_await_timeout):
-            _threat_await_active = False
-            _threat_approval_status = "TIMEOUT"
-        status = _threat_approval_status
-    return jsonify({"status": status})
-
-
-@app.route("/api/telegram/resolve", methods=["POST"])
-@_require_auth(admin_only=True)
-def api_resolve_threat():
-    """Admin resolves the legacy threat-await via dashboard (replaces Telegram YES/IGNORE)."""
-    global _threat_await_active, _threat_approval_status
-    data = request.json or {}
-    decision = data.get("decision", "IGNORE").upper()
-    with _threat_coord_lock:
-        _threat_approval_status = decision
-        _threat_await_active = False
-    return jsonify({"success": True, "decision": decision})
-
-
-# ---------------------------------------------------------------------------
-# System state (reads threat_log, blocked_ips, audit chain)
-# ---------------------------------------------------------------------------
-
-def get_system_state() -> dict:
-    status = "NORMAL"
-    threats = []
-    blocked_count = 0
-    blockchain_status = "INTACT"
-
-    all_tier_counts = {"High": 0, "Medium": 0, "Low": 0}
-    total_threat_count = 0
-
-    if os.path.exists(THREAT_LOG):
-        with open(THREAT_LOG, "r") as f:
-            lines = [json.loads(line) for line in f if line.strip()]
-
-        # Count ALL entries for the real totals shown in the donut chart
-        total_threat_count = len(lines)
-        for entry in lines:
-            t = entry.get("tier", "")
-            if t in all_tier_counts:
-                all_tier_counts[t] += 1
-
-        # Only send the 50 most-recent entries to the table
-        threats = list(reversed(lines))[:50]
-        if threats and threats[0]["action"] == "pending":
-            status = "LOCKDOWN"
-        elif threats:
-            status = "THREAT"
-
-        # Badge pending-count per IP for the table
-        pending_counts: dict[str, int] = {}
-        for t in threats:
-            if t["action"] == "pending":
-                pending_counts[t["ip"]] = pending_counts.get(t["ip"], 0) + 1
-        for t in threats:
-            if t["action"] == "pending" and pending_counts.get(t["ip"], 0) > 1:
-                t["display_action"] = f"pending x{pending_counts[t['ip']]}"
-            else:
-                t["display_action"] = t["action"]
-            # Expose SHAP chart as a URL the frontend can fetch (auth-gated)
-            shap_file = t.get("shap_file", "")
-            t["shap_url"] = f"/api/shap/{shap_file}" if shap_file else ""
-
-    if os.path.exists(BLOCKED_IPS):
-        with open(BLOCKED_IPS, "r") as f:
-            blocked_count = sum(1 for line in f if line.strip())
-
-    # Same check the responder runs before acting (primary, replica, replication), so the card says
-    # COMPROMISED exactly when automated responses are halted.
-    try:
-        from self_healing_responder import chain_status
-        intact, chain_detail = chain_status()
-        blockchain_status = "INTACT" if intact else "COMPROMISED"
-    except Exception as e:
-        blockchain_status, chain_detail = "UNKNOWN", str(e)
-
-    return {
-        "status": status,
-        "threats": threats,
-        "blocked_count": blocked_count,
-        "blockchain_status": blockchain_status,
-        "blockchain_detail": chain_detail,
-        "total_threat_count": total_threat_count,
-        "all_tier_counts": all_tier_counts,
-    }
-
-
-
-# ---------------------------------------------------------------------------
-# Incidents, snoozes, block release, identifier reveals, analyst labels, model health, tabletop
-# ---------------------------------------------------------------------------
-from incidents import (build_incidents, load_threats, incident_by_id, entity_timeline,
-                       set_snooze, clear_snooze, load_snoozes)
-from response_adapters import FirewallAdapter as _Firewall, status as _response_status
-from anchoring import verify_anchors as _verify_anchors
-from drift import drift_report as _drift_report
-from _paths import RETRAINING_QUEUE as _RETRAINING_QUEUE, RETRAINING_DIR as _RETRAINING_DIR
 
 
 def _audit_admin(action: str, payload: dict) -> None:
@@ -1320,364 +551,44 @@ def _audit_admin(action: str, payload: dict) -> None:
         _log_to_file(f"[AUDIT] could not append admin block for {action}: {exc}")
 
 
-@app.route("/api/incidents")
-@_require_auth()
-def api_incidents():
-    limit = max(1, min(int(request.args.get("limit", 100)), 500))
-    labels = _incident_labels()
-    incidents = [dict(i, label=labels.get(i["id"])) for i in build_incidents(load_threats())[:limit]]
-    return jsonify({"incidents": incidents, "snoozes": load_snoozes()})
+def _setup_token_path() -> str:
+    return _ah.setup_token_path(DATA_DIR)
 
 
-@app.route("/api/incidents/<iid>")
-@_require_auth()
-def api_incident(iid: str):
-    inc = incident_by_id(iid)
-    if not inc:
-        return jsonify({"success": False, "message": "Incident not found."}), 404
-    inc["timeline"] = entity_timeline(inc["ip"])
-    return jsonify(inc)
+def _issue_setup_token() -> str:
+    return _ah.issue_setup_token(DATA_DIR)
 
 
-@app.route("/api/incidents/<iid>/report")
-@_require_auth(admin_only=True)
-def api_incident_report(iid: str):
-    """Self-contained HTML incident report (no external scripts), downloadable."""
-    import html as _html
-    inc = incident_by_id(iid)
-    if not inc:
-        return jsonify({"success": False, "message": "Incident not found."}), 404
-    tl = entity_timeline(inc["ip"])
-    rows = "".join(f"<tr><td>{_html.escape(t['t'][:19])}</td><td>{_html.escape(t['tier'])}</td><td>{t['score']:.3f}</td><td>{_html.escape(t['action'])}</td></tr>" for t in tl)
-    feats = "".join(f"<li>{_html.escape(f['label'])}: {f['value']} (normal {f['normal_range'][0]}-{f['normal_range'][1]}), share {round(f['share'] * 100)} %</li>" for f in inc.get("top_features") or [])
-    doc = f"""<!doctype html><html><head><meta charset="utf-8"><title>SentiHealth incident {iid}</title>
-<style>body{{font-family:-apple-system,Segoe UI,sans-serif;margin:32px;color:#111}}table{{border-collapse:collapse}}td,th{{border:1px solid #ccc;padding:4px 8px;font-size:13px}}h1{{font-size:20px}}</style></head><body>
-<h1>SentiHealth incident report</h1>
-<p><b>Incident</b> {iid} &nbsp; <b>Source IP</b> {_html.escape(inc['ip'])} &nbsp; <b>Users</b> {_html.escape(', '.join(inc['users']) or '-')}</p>
-<p><b>Window</b> {_html.escape(inc['start'])} to {_html.escape(inc['end'])} ({inc['n_events']} events) &nbsp; <b>Peak</b> {_html.escape(inc['peak_tier'])} {inc['peak_score']:.3f} &nbsp; <b>Status</b> {_html.escape(inc['status'])} &nbsp; <b>Blocked now</b> {'yes' if inc['blocked'] else 'no'}</p>
-<p><b>Explanation of the peak event</b><br>{_html.escape(inc.get('reason') or '-')}</p>
-<ul>{feats}</ul>
-<h2>Timeline</h2><table><tr><th>Time (UTC)</th><th>Tier</th><th>Score</th><th>Action</th></tr>{rows}</table>
-<p style="color:#666;font-size:12px">Generated {datetime.now(timezone.utc).isoformat(timespec='seconds')} by {_html.escape(request.session.get('username', ''))}. Detection results are produced by the SentiHealth models; see evaluation/REPORT.md for their measured accuracy.</p>
-</body></html>"""
-    _audit_admin("incident_report", {"incident_id": iid, "ip": inc["ip"]})
-    return Response(doc, mimetype="text/html", headers={"Content-Disposition": f'attachment; filename="sentihealth_incident_{iid}.html"'})
+def _setup_token_ok(candidate: str) -> bool:
+    return _ah.setup_token_ok(DATA_DIR, candidate)
 
 
-@app.route("/api/entities/<ip>/timeline")
-@_require_auth()
-def api_entity_timeline(ip: str):
-    return jsonify({"ip": ip, "timeline": entity_timeline(ip), "snooze": load_snoozes().get(ip)})
+def get_system_state() -> dict:
+    return _routes_events.get_system_state(THREAT_LOG, BLOCKED_IPS)
 
 
-@app.route("/api/entities/<ip>/snooze", methods=["POST", "DELETE"])
-@_rate_limit(30)
-@_require_auth(admin_only=True)
-def api_snooze(ip: str):
-    if request.method == "DELETE":
-        removed = clear_snooze(ip)
-        _audit_admin("unsnooze", {"ip": ip})
-        return jsonify({"success": True, "removed": removed})
-    data, err = _json_body({"hours": (float, 72, True), "reason": (str, 300, True)})
-    if err:
-        return err
-    entry = set_snooze(ip, data["hours"], data["reason"], request.session.get("username", "unknown"))
-    _audit_admin("snooze", {"ip": ip, "hours": data["hours"], "reason": data["reason"]})
-    _push_sse("snooze_changed", {"ip": ip, "snooze": entry})
-    return jsonify({"success": True, "snooze": entry})
+# Route groups live in api/routes_*.py. Each gets this module, so its helpers and state (session store,
+# lockout files, rate limits) are looked up here at call time and tests can replace them in place.
+import routes_auth as _routes_auth
+import routes_events as _routes_events
+import routes_incidents as _routes_incidents
+import routes_research as _routes_research
+import routes_simulation as _routes_simulation
+import routes_evidence as _routes_evidence
+_self = sys.modules[__name__]
+_routes_auth.register(app, _self)
+_routes_events.register(app, _self)
+_routes_incidents.register(app, _self)
+_routes_research.register(app, require_auth=_require_auth)
+_routes_evidence.register(app, require_auth=_require_auth)
+_routes_simulation.register(app, require_auth=_require_auth, rate_limit=_rate_limit, audit_admin=_audit_admin)
+_get_deception_policy = _routes_research._get_deception_policy   # also used by the SSE stream
 
 
-def _release_ip(ip: str, admin: str, reason: str) -> tuple[bool, dict]:
-    """Unblock an IP: blocklist entry removed, its latest blocking threat entry marked admin_released,
-    firewall rule removed, audit block written. Shared by the triage queue and the stasis panel."""
-    removed = False
-    if os.path.exists(BLOCKED_IPS):
-        with open(BLOCKED_IPS, "r", encoding="utf-8") as f:
-            lines = [l for l in f if l.strip()]
-        keep = []
-        for l in lines:
-            try:
-                if json.loads(l).get("ip") == ip:
-                    removed = True
-                    continue
-            except json.JSONDecodeError:
-                pass
-            keep.append(l if l.endswith("\n") else l + "\n")
-        with open(BLOCKED_IPS, "w", encoding="utf-8") as f:
-            f.writelines(keep)
-    if os.path.exists(THREAT_LOG):
-        with open(THREAT_LOG, "r", encoding="utf-8") as f:
-            all_lines = f.readlines()
-        changed = False
-        for i in range(len(all_lines) - 1, -1, -1):
-            if not all_lines[i].strip():
-                continue
-            try:
-                entry = json.loads(all_lines[i])
-            except json.JSONDecodeError:
-                continue
-            if entry.get("ip") == ip and entry.get("action") in ("blocked", "auto-locked", "forensics_generated", "pending"):
-                entry["action"] = "admin_released"
-                entry["reviewed_by"] = admin
-                entry["reviewed_at"] = datetime.now(timezone.utc).isoformat()
-                all_lines[i] = json.dumps(entry) + "\n"
-                changed = True
-                break
-        if changed:
-            with open(THREAT_LOG, "w", encoding="utf-8") as f:
-                f.writelines(all_lines)
-    fw = _Firewall().unblock_ip(ip, reason=f"released by {admin}: {reason}")
-    _audit_admin("release_block", {"ip": ip, "reason": reason, "firewall": fw.get("detail", "")})
-    _push_sse("block_released", {"ip": ip, "by": admin})
-    _log_to_file(f"[RELEASE] '{admin}' released block on {ip}: {reason}")
-    return removed, fw
-
-
-@app.route("/api/blocked/<ip>/release", methods=["POST"])
-@_rate_limit(30)
-@_require_auth(admin_only=True)
-def api_release_block(ip: str):
-    """Undo a block from the dashboard. Step-up MFA, reason recorded, chain block written."""
-    data, err = _json_body({"totp_code": (str, 16, True), "reason": (str, 300, False)})
-    if err:
-        return err
-    admin = request.session.get("username", "admin")
-    if not _verify_mfa_code(admin, data["totp_code"], load_users().get(admin, {})):
-        return jsonify({"success": False, "message": "Step-up MFA failed."}), 401
-    removed, fw = _release_ip(ip, admin, data.get("reason", ""))
-    return jsonify({"success": True, "ip": ip, "removed_from_blocklist": removed, "firewall": fw})
-
-
-@app.route("/api/audit/reveal", methods=["POST"])
-@_rate_limit(60)
-@_require_auth()
-def api_reveal():
-    """The dashboard shows identifiers pseudonymised; revealing one is itself an audited event."""
-    data, err = _json_body({"identifier": (str, 128, True), "context": (str, 128, False)})
-    if err:
-        return err
-    _audit_admin("reveal_identifier", {"identifier": data["identifier"], "context": data.get("context", "")})
-    return jsonify({"success": True})
-
-
-def _incident_labels() -> dict:
-    """incident id -> analyst label, from the retraining queue (one label per incident)."""
-    try:
-        with open(_RETRAINING_QUEUE) as f:
-            return {e.get("incident_id"): e.get("label") for e in json.load(f) if e.get("incident_id")}
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
-@app.route("/api/review", methods=["POST"])
-@_rate_limit(30)
-@_require_auth(admin_only=True)
-def api_review():
-    """Analyst label for an incident -> retraining queue (core/review_queue.py applies the poisoning check)."""
-    data, err = _json_body({"incident_id": (str, 32, True), "label": (str, 16, True), "note": (str, 300, False)})
-    if err:
-        return err
-    if data["label"] not in ("benign", "attack"):
-        return jsonify({"success": False, "message": "label must be 'benign' or 'attack'."}), 400
-    inc = incident_by_id(data["incident_id"])
-    if not inc:
-        return jsonify({"success": False, "message": "Incident not found."}), 404
-    done = _incident_labels().get(inc["id"])
-    if done:
-        return jsonify({"success": False, "message": f"Already labelled '{done}'."}), 409
-    peak = next((e for e in load_threats() if e.get("ip") == inc["ip"] and e.get("timestamp") == inc.get("peak_timestamp")), {})
-    entry = {
-        "source": "dashboard", "incident_id": inc["id"], "ip": inc["ip"], "label": data["label"],
-        "tier_label": 0 if data["label"] == "benign" else 2, "model_tier": inc["peak_tier"], "score": inc["peak_score"],
-        "features": peak.get("feature_values", {}), "note": data.get("note", ""),
-        "by": request.session.get("username", "unknown"), "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-    }
-    os.makedirs(_RETRAINING_DIR, exist_ok=True)
-    queue = []
-    if os.path.exists(_RETRAINING_QUEUE):
-        try:
-            queue = json.load(open(_RETRAINING_QUEUE))
-        except (json.JSONDecodeError, OSError):
-            queue = []
-    queue.append(entry)
-    with open(_RETRAINING_QUEUE, "w", encoding="utf-8") as f:
-        json.dump(queue, f, indent=2)
-    _audit_admin("analyst_label", {"incident_id": inc["id"], "ip": inc["ip"], "label": data["label"]})
-    return jsonify({"success": True, "queued": len(queue)})
-
-
-@app.route("/api/ml/health")
-@_require_auth(admin_only=True)
-def api_ml_health():
-    return jsonify({"drift": _drift_report(), "anchors": _verify_anchors(), "response": _response_status()})
-
-
-def _research_summary(path: str) -> dict:
-    """Headline numbers of the CERT r4.2 session experiment (ml/datasets/cert_sessions.py), aggregated
-    over seeds the same way its write_report does: pooled rates, worst role = max of per-role seed means,
-    roles above alpha = significant role-seeds with users as clusters."""
-    with open(path) as f:
-        d = json.load(f)
-    runs = d["runs"]
-    out = {"info": d["info"], "generated_at": d["generated_at"], "seeds": len(runs), "detectors": {}}
-    for det in runs[0]["detectors"]:
-        rows, roles = [], {}
-        for a in sorted(runs[0]["detectors"][det]["temporal"]["per_role"], key=float, reverse=True):
-            blk = {rule: [r["detectors"][det]["temporal"][rule][a] for r in runs] for rule in ("per_role", "shared")}
-
-            def per_group(bs):
-                acc: dict = {}
-                for b in bs:
-                    for g, v in b["excess"]["per_group"].items():
-                        acc.setdefault(g, []).append(v["rate"])
-                return {g: sum(v) / len(v) for g, v in acc.items()}
-
-            def above(bs):
-                eu = [b.get("excess_users") for b in bs]
-                return None if None in eu else [sum(e["n_significant"] for e in eu), sum(e["n_groups"] for e in eu)]
-
-            row = {"alpha": float(a)}
-            for rule, bs in blk.items():
-                pg = per_group(bs)
-                row[rule] = {
-                    "legit_deceived": sum(b["legit_deceived_count"] for b in bs) / sum(b["legit_sessions"] for b in bs),
-                    "worst_role": max(pg.values(), default=0.0),
-                    "roles_above_alpha": above(bs),
-                    "malicious_deceived": sum(b["attack_deceived"] for b in bs) / len(bs),
-                }
-                if a == "0.01":
-                    for g, v in pg.items():
-                        roles.setdefault(g, {})[rule] = v
-            rows.append(row)
-        out["detectors"][det] = {
-            "session_roc_auc": sum(r["detectors"][det]["session_roc_auc"] for r in runs) / len(runs),
-            "session_pr_auc": sum(r["detectors"][det]["session_pr_auc"] for r in runs) / len(runs),
-            "rows": rows,
-            "roles_at_0_01": [{"role": g, **v} for g, v in sorted(roles.items())],
-        }
-    return out
-
-
-_research_cache: dict = {}
-
-
-@app.route("/api/research")
-@_require_auth()
-def api_research():
-    """CERT r4.2 results of the per-role conformal deception gate, for the dashboard's research panel."""
-    path = _p("evaluation", "cert_sessions.json")
-    if not os.path.exists(path):
-        return jsonify({"error": "run ml/datasets/cert_sessions.py first"}), 404
-    mtime = os.path.getmtime(path)
-    if _research_cache.get("mtime") != mtime:  # the file is ~5 MB: summarise once per version
-        _research_cache.update(mtime=mtime, data=_research_summary(path))
-    return jsonify(_research_cache["data"])
-
-
-_SIMULATIONS = {"brute_force", "ddos", "exfiltration", "port_scan"}
-_running_sims: dict = {}   # name -> Popen; one run of each simulation at a time
-
-
-@app.route("/api/admin/simulate/<name>", methods=["POST"])
-@_rate_limit(5)
-@_require_auth(admin_only=True)
-def api_simulate(name: str):
-    """Tabletop mode: run one of the bundled attack simulators against this installation.
-    The sentinel must run with SENTIHEALTH_TEST_MODE=1 to accept the simulator's events."""
-    import subprocess
-    if name not in _SIMULATIONS:
-        return jsonify({"success": False, "message": f"unknown simulation; choose one of {sorted(_SIMULATIONS)}"}), 400
-    script = _p("attack_scripts", f"{name}.py")
-    if not os.path.exists(script):
-        return jsonify({"success": False, "message": "simulator script missing"}), 404
-    running = _running_sims.get(name)
-    if running is not None and running.poll() is None:
-        return jsonify({"success": False, "message": f"{name} is already running (about 75 s per run); wait for it to finish."}), 409
-    try:
-        _running_sims[name] = subprocess.Popen([sys.executable, script], cwd=_PROJECT_ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError as exc:
-        return jsonify({"success": False, "message": str(exc)}), 500
-    _audit_admin("tabletop_simulation", {"simulation": name})
-    return jsonify({"success": True, "started": name, "note": "the sentinel must run with SENTIHEALTH_TEST_MODE=1 to score these events"})
 
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
-
-def _start_challenge_watcher():
-    """
-    Background thread: watches logs/ssha_challenges.json for new pending
-    authorization challenges and pushes a 'high_alert' SSE event to every
-    connected admin browser so they see an instant toast — no page refresh needed.
-    """
-    from notifications.sentinel_notifier import _read_challenges
-
-    seen_ids: set = set()
-
-    def _watch():
-        while True:
-            time.sleep(2)
-            try:
-                challenges = _read_challenges()
-                for iid, ch in challenges.items():
-                    if iid in seen_ids:
-                        continue
-                    seen_ids.add(iid)
-                    if ch.get("status") == "pending":
-                        _push_sse("high_alert", {
-                            "incident_id": iid,
-                            "prompt": ch.get("prompt", "High-tier threat — Admin decision required."),
-                            "timestamp": ch.get("timestamp", ""),
-                            "timeout_sec": ch.get("timeout_sec", 90),
-                        })
-            except Exception:
-                pass
-
-    threading.Thread(target=_watch, daemon=True).start()
-
-
-def _start_threat_log_watcher():
-    """
-    Background thread: tail-follows logs/threat_log.json and pushes a
-    'threat_update' SSE event to every connected browser the instant
-    live_sentinel.py writes a new scored event — no 5-second poll lag.
-    """
-    _THREAT_LOG = THREAT_LOG
-
-    def _watch():
-        pos = 0
-        # Start at EOF — only forward events that arrive after dashboard boot
-        if os.path.exists(_THREAT_LOG):
-            with open(_THREAT_LOG, "rb") as _f:
-                _f.seek(0, 2)
-                pos = _f.tell()
-
-        while True:
-            time.sleep(0.8)
-            try:
-                if not os.path.exists(_THREAT_LOG):
-                    continue
-                with open(_THREAT_LOG, "r", encoding="utf-8") as f:
-                    f.seek(pos)
-                    chunk = f.read()
-                    pos = f.tell()
-                for line in chunk.splitlines():
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        entry = json.loads(line)
-                        # Attach a shap_url so the frontend can fetch it right away
-                        shap_file = entry.get("shap_file", "")
-                        entry["shap_url"] = f"/api/shap/{shap_file}" if shap_file else ""
-                        _push_sse("threat_update", entry)
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-
-    threading.Thread(target=_watch, daemon=True).start()
-
 
 def _log_to_file(msg: str) -> None:
     """Write a startup/status message directly to logs_dashboard.txt as UTF-8.
@@ -1691,15 +602,34 @@ def _log_to_file(msg: str) -> None:
         pass
 
 
-if __name__ == "__main__":
+_bootstrapped = False
+
+
+def bootstrap() -> None:
+    """Start-up work that must happen once per process: create the users database and the one-time setup code,
+    and start the event watchers. `python api/dashboard.py` calls it; a WSGI server (gunicorn in the container) must
+    call it too: use api/wsgi.py, which does. Without it no setup code is issued and /api/setup/complete answers 403."""
+    global _bootstrapped
+    if _bootstrapped:
+        return
+    _bootstrapped = True
     init_db()
-    _start_challenge_watcher()
-    _start_threat_log_watcher()
+    _routes_events.start_challenge_watcher(_push_sse)
+    _routes_events.start_threat_log_watcher(_push_sse, THREAT_LOG)
+
+
+if __name__ == "__main__":
+    bootstrap()
     _log_to_file("[DASHBOARD] SentiHealth Dashboard starting...")
     _log_to_file("[DASHBOARD] SSHA active -- no Telegram required.")
     _log_to_file("[DASHBOARD] OTP will appear below when admin logs in.")
 
+    # A public tunnel is opt-in (SENTIHEALTH_NGROK=1): starting one silently exposed the dashboard and sent an alert on
+    # every start. Behind the tunnel every client would look like 127.0.0.1 to the rate limits and lockouts, so one
+    # trusted proxy hop is set unless SENTIHEALTH_TRUSTED_PROXY_HOPS says otherwise.
     try:
+        if os.environ.get("SENTIHEALTH_NGROK", "0") != "1":
+            raise ImportError("SENTIHEALTH_NGROK is not 1")
         from pyngrok import ngrok as _ngrok_lib, conf as _ngrok_conf
         _ngrok_token = os.environ.get("NGROK_AUTHTOKEN", "").strip()
         if _ngrok_token:
@@ -1713,6 +643,9 @@ if __name__ == "__main__":
         else:
             _tunnel = _ngrok_lib.connect(5001, "http")
         _ngrok_url = _tunnel.public_url
+        if not os.environ.get("SENTIHEALTH_TRUSTED_PROXY_HOPS"):
+            from werkzeug.middleware.proxy_fix import ProxyFix as _PF
+            app.wsgi_app = _PF(app.wsgi_app, x_for=1)
 
         _log_to_file(f"[NGROK] Public URL: {_ngrok_url}")
         print(f"\n{'='*60}", flush=True)
@@ -1731,8 +664,9 @@ if __name__ == "__main__":
             pass
 
     except ImportError:
-        print("[NGROK] pyngrok not installed -- backend reachable on this network only (pip install pyngrok).", flush=True)
+        print("[NGROK] no public tunnel (set SENTIHEALTH_NGROK=1 and install pyngrok to start one); backend reachable on this network only.", flush=True)
     except Exception as _ngrok_err:
         print(f"[NGROK] Tunnel not started: {_ngrok_err}", flush=True)
 
-    app.run(port=5001, debug=False, host="0.0.0.0")
+    # Local use: 127.0.0.1. In a container set SENTIHEALTH_BIND=0.0.0.0 and publish the port deliberately.
+    app.run(port=5001, debug=False, host=os.environ.get("SENTIHEALTH_BIND", "127.0.0.1"))

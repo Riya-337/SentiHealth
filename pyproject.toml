@@ -1,11 +1,14 @@
 [project]
-name = "unisyshealth"
+name = "sentihealth"
 version = "0.1.0"
-description = "UnisysHealth Hospital Security Platform"
+description = "SentiHealth: hospital EHR access-log threat detection with a conformal deception gate"
+# Direct runtime dependencies of the Vercel build only. The authoritative pinned list for everything else is
+# requirements.txt (requirements.lock is the full freeze); keep the two in step when this list changes.
 dependencies = [
     "flask",
     "flask-cors",
     "cryptography",
+    "pyotp",
     "scikit-learn",
     "numpy",
     "pandas"

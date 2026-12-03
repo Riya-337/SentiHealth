@@ -25,7 +25,8 @@ from __future__ import annotations
 
 import json
 import os
-import pickle
+import pickle  # noqa: F401
+from model_integrity import verified_pickle_load
 import sys
 import time
 from datetime import datetime, timezone
@@ -127,12 +128,12 @@ def main() -> None:
     print(f"test rows {len(T):,}; tiers {np.bincount(y, minlength=3).tolist()}; held-out family '{holdout}' rows {len(H):,} "
           f"({H['campaign_id'].nunique()} campaigns)")
 
-    xgb = pickle.load(open(os.path.join(MODELS_DIR, "xgb_calibrated.pkl"), "rb"))
+    xgb = verified_pickle_load(os.path.join(MODELS_DIR, "xgb_calibrated.pkl"))
     rf_path = os.path.join(MODELS_DIR, "rf_calibrated.pkl")
-    rf = pickle.load(open(rf_path, "rb")) if os.path.exists(rf_path) else None
-    iso = pickle.load(open(os.path.join(MODELS_DIR, "iforest.pkl"), "rb"))
+    rf = verified_pickle_load(rf_path) if os.path.exists(rf_path) else None
+    iso = verified_pickle_load(os.path.join(MODELS_DIR, "iforest.pkl"))
     legacy_path = os.path.join(MODELS_DIR, "legacy_ensemble.pkl")
-    legacy = pickle.load(open(legacy_path, "rb")) if os.path.exists(legacy_path) else None
+    legacy = verified_pickle_load(legacy_path) if os.path.exists(legacy_path) else None
 
     systems: dict[str, dict] = {}
 

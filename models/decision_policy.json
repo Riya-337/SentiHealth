@@ -22,5 +22,20 @@
     "High"
   ],
   "rule": "argmin_j sum_i p_i * C[i][j]",
-  "supervised_model": "xgb_calibrated"
+  "supervised_model": "rf_calibrated",
+  "range_guard": {
+    "factor": 3.0,
+    "normal_p999": {
+      "f5_ehr_reads": 10.0,
+      "f1h_ehr_reads": 65.0,
+      "f5_export_kb": 210.62490000000108,
+      "f1h_export_kb": 1232.8980000000215
+    }
+  },
+  "unsupervised": {
+    "threshold": "fpr_0p5pct",
+    "window_min": 15,
+    "medium_flags": 3,
+    "high_flags": 5
+  }
 }

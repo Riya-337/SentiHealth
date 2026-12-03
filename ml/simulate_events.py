@@ -121,6 +121,9 @@ class Simulator:
                 "ip": _internal_ip(self.rng),
                 "remote_ip": _public_ip(self.rng),   # home / VPN address used for remote work and on-call
                 "activity": float(self.rng.uniform(0.7, 1.3)),  # personal multiplier
+                # host load differs between workstations and deployments (a lab container idles near 0.05,
+                # a busy ward terminal near 0.4); models must not rely on one absolute CPU level
+                "cpu_base": float(self.rng.uniform(0.03, 0.45)),
             })
         return users
 
@@ -131,7 +134,8 @@ class Simulator:
     def _emit(self, minute: int, user: dict, ip: str, *, logins=0, fails=0, reads=0, export_kb=0.0, requests=0,
               endpoints=0, hosts=0, cpu=None, mem_spike=0, family="normal", campaign="", emergency=False):
         if cpu is None:
-            cpu = float(np.clip(self.rng.normal(0.28, 0.08) + 0.01 * requests, 0.05, 0.65))
+            base = user.get("cpu_base", 0.28)
+            cpu = float(np.clip(self.rng.normal(base, 0.06) + 0.01 * requests, 0.02, 0.65))
         shift = user.get("shift")
         self.records.append({
             "ts": self._ts(minute), "user_id": user["user_id"], "role": user["role"], "ip": ip,
@@ -191,7 +195,13 @@ class Simulator:
             if m >= self.minutes:
                 break
             r = int(reads[i])
-            self._emit(m, user, ip, logins=1 if i == 0 else 0, fails=login_fail if i == 0 else 0,
+            # Real EHR sessions are re-authenticated many times a day (idle time-outs, locked screens, shared
+            # workstations): about one more login per 45 active minutes. Before this the simulator logged in
+            # once per shift, so a login in the last hour looked abnormal on a real EHR.
+            relogin = i > 0 and rng.random() < 1 / 45
+            first = i == 0
+            self._emit(m, user, ip, logins=1 if (first or relogin) else 0,
+                       fails=login_fail if first else (int(rng.random() < fail_p) if relogin else 0),
                        reads=r, export_kb=r * kb_per_read * rng.uniform(0.6, 1.5),
                        requests=r + int(eps[i]) + (1 if i == 0 else 0),
                        endpoints=min(6, 1 + int(eps[i])), hosts=1, emergency=emergency)

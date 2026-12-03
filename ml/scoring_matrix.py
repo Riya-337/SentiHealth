@@ -29,11 +29,14 @@ import hashlib
 import hmac as _hmac
 import json
 import os
-import pickle
+import pickle  # noqa: F401
+from model_integrity import ModelIntegrityError, verified_pickle_load
 import sys
+import threading
 import uuid
 import warnings
-from datetime import datetime, timezone
+from collections import deque
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 
@@ -90,8 +93,9 @@ def load_models() -> None:
         path = os.path.join(MODELS_DIR, f"{name}.pkl")
         if os.path.exists(path):
             try:
-                with open(path, "rb") as f:
-                    models_cache[key] = pickle.load(f)
+                models_cache[key] = verified_pickle_load(path)
+            except ModelIntegrityError:
+                raise          # a changed or unsigned model must stop the scorer, not silently fall back to the heuristic
             except Exception as e:  # incompatible pickle, missing dependency
                 warnings.warn(f"[scoring_matrix] cannot load {name}: {e}. Run ml/train.py.", RuntimeWarning, stacklevel=2)
     if "supervised" not in models_cache:
@@ -266,6 +270,36 @@ def _predict(vec: np.ndarray, f8: dict) -> tuple[np.ndarray, int, str]:
     return p, tier, str(m.get("name", "supervised"))
 
 
+_flag_hist: dict[str, deque] = {}
+
+
+_flag_lock = threading.Lock()
+
+
+def _sustained_flags(key: str, ts, flagged: bool, window_min: int) -> int:
+    """Flagged events of this user@ip in the last `window_min` minutes, including this one.
+
+    Events can arrive slightly out of order; a timestamp older than the newest flag of this entity is counted at that
+    newest time, so the window never runs backwards. Entities with no recent flag are removed, so memory stays bounded
+    by the number of entities flagged inside one window."""
+    with _flag_lock:
+        h = _flag_hist.setdefault(key, deque())
+        if h and ts < h[-1]:
+            ts = h[-1]
+        cutoff = ts - timedelta(minutes=window_min)
+        while h and h[0] <= cutoff:
+            h.popleft()
+        if flagged:
+            h.append(ts)
+        n = len(h)
+        if not h:
+            _flag_hist.pop(key, None)
+        elif len(_flag_hist) > 5000:                     # occasional sweep of entities whose flags have all expired
+            for k in [k for k, v in _flag_hist.items() if not v or v[-1] <= cutoff]:
+                _flag_hist.pop(k, None)
+        return n
+
+
 def _anomaly(vec: np.ndarray) -> tuple[float | None, bool]:
     m = models_cache.get("iforest")
     if m is None:
@@ -311,6 +345,17 @@ def score_event(features: dict, context: dict | None = None) -> dict:
     else:
         rule_t, rule_txt = rule_tier(f8), rule_reason(f8)
 
+    guard_txt = ""
+    rg = (models_cache.get("policy") or {}).get("range_guard")
+    if rg and rules_mode != "0":
+        for k, lim in rg.get("normal_p999", {}).items():
+            v = float(vec[FEATURE_NAMES.index(k)]) if k in FEATURE_NAMES else 0.0
+            if lim > 0 and v > rg.get("factor", 3.0) * lim:
+                rule_t = 2
+                guard_txt = f"{k.replace('_', ' ')} {v:.0f} is more than {rg.get('factor', 3.0):.0f} times the highest normal level ({lim:.0f})"
+                break
+        if guard_txt:
+            rule_txt = (rule_txt + "; " if rule_txt else "") + guard_txt
     tier_idx = max(ml_tier, rule_t)
     notes: list[str] = []
     if rule_t > ml_tier:
@@ -318,7 +363,23 @@ def score_event(features: dict, context: dict | None = None) -> dict:
 
     # unsupervised path: anomalous but the supervised model says Low. Only for stream records: a bare
     # snapshot has no history for this user/IP, so "unusual for this entity" cannot be judged.
-    dissent_flag = bool(anomalous and ml_tier == 0 and source == "stream")
+    uns = (models_cache.get("policy") or {}).get("unsupervised")
+    sustained_n = 0
+    if uns and source == "stream" and iso_score is not None:
+        # sustained flags: one stray flag is noise; count the flags of this user@ip in the window
+        thr = models_cache["iforest"]["thresholds"].get(uns.get("threshold", "fpr_1pct"), float("inf"))
+        try:
+            ts_ev = features.get("ts")
+            ts_ev = ts_ev if isinstance(ts_ev, datetime) else datetime.fromisoformat(str(ts_ev))
+            if ts_ev.tzinfo is None:
+                ts_ev = ts_ev.replace(tzinfo=timezone.utc)
+            ent = f"{features.get('user_id', 'anonymous')}@{features.get('source_ip') or features.get('ip_address') or features.get('ip') or '0.0.0.0'}"
+            sustained_n = _sustained_flags(ent, ts_ev, bool(iso_score >= thr), int(uns.get("window_min", 15)))
+        except (ValueError, TypeError):
+            sustained_n = 0
+        dissent_flag = bool(ml_tier == 0 and sustained_n >= int(uns.get("medium_flags", 3)))
+    else:
+        dissent_flag = bool(anomalous and ml_tier == 0 and source == "stream")
     has_legit_context = bool(
         features.get('emergency_status', False)
         or (context is not None and ((context.get('on_shift') and context.get('badge_entry_recent'))
@@ -331,15 +392,22 @@ def score_event(features: dict, context: dict | None = None) -> dict:
         else:
             tier_idx = 1
             notes.append("Raised to Medium: unusual for this user/IP (unsupervised anomaly detector).")
+    if uns and sustained_n >= int(uns.get("high_flags", 5)) and tier_idx == 1 and max(ml_tier, rule_t) >= 1:
+        tier_idx = 2
+        notes.append(f"Raised to High: {sustained_n} unsupervised flags in {int(uns.get('window_min', 15))} minutes, supported by the supervised model or a rule.")
 
     # continuous risk and clinical context
     base = float(0.55 * probs[1] + probs[2])
     raw_score_pre_context = _band(tier_idx, base)
     base_ctx = apply_context_modifier(base, context)
-    if base_ctx < base - 1e-9 and tier_idx > 0 and probs[tier_idx] < 0.9:
+    # apply_context_modifier clips to [0.01, 0.99]; compare with the clipped base, otherwise every event with a
+    # risk near 0 looks "raised" by the clip alone and is bumped a tier (found by the black-box attacker study:
+    # 34-39 % of legitimate sessions reached High)
+    base_ref = base if context is None else float(max(0.01, min(0.99, base)))
+    if base_ctx < base_ref - 1e-9 and tier_idx > 0 and probs[tier_idx] < 0.9:
         tier_idx -= 1
         notes.append("Lowered one tier: legitimate clinical context (on shift with badge, emergency, or registered proxy).")
-    elif base_ctx > base + 1e-9 and tier_idx < 2:
+    elif base_ctx > base_ref + 1e-9 and tier_idx < 2:
         tier_idx += 1
         notes.append("Raised one tier: on the roster but accessing from outside without a badge entry.")
 

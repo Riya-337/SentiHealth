@@ -14,6 +14,7 @@ the dashboard keep working unchanged.
 """
 from __future__ import annotations
 
+import ipaddress
 import math
 import re
 from collections import deque
@@ -34,6 +35,11 @@ BASELINE_MIN = 1440
 ROLE_SHIFTS = {
     "nurse": [(7, 19), (19, 7)], "doctor": [(7, 19)], "admin": [(9, 17)],
     "billing": [(9, 17)], "it_staff": [(9, 17), (17, 1)],
+    # OpenEMR's own access groups (core/openemr_adapter.py sends these as the role). Assumed working hours,
+    # until a roster with each person's own shift is loaded; "Emergency Login" has none on purpose (break-glass
+    # use is never "on shift").
+    "Physicians": [(7, 19)], "Clinicians": [(7, 19), (19, 7)], "Front Office": [(8, 18)],
+    "Administrators": [(9, 17)], "Accounting": [(9, 17)],
 }
 
 FEATURE_NAMES: list[str] = (
@@ -89,10 +95,25 @@ def offshift_score(hour: float, role: str, shift=None) -> float:
     return 0.1 if d == 0 else (0.5 if d <= 2 else 0.9)
 
 
+_INTERNAL_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8"))
+
+
+def is_internal(ip: str) -> bool:
+    """RFC 1918 private ranges and loopback. Training data only contains 10.x as internal, so this is the same
+    for it; the live feeds (Docker, a hospital's 172.16.0.0/12 or 192.168 ranges) are covered too. Spelled out
+    on purpose: Python's is_private also covers documentation ranges (203.0.113.0/24) and "0.0.0.0", which are
+    not inside any network."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(a in n for n in _INTERNAL_NETS)
+
+
 def ip_reputation(ip: str) -> float:
     """Static reputation: internal addresses 0.9, anything else 0.5. (A threat-intel feed can
     lower this for known-bad ranges; none is bundled, so the value is honest but weak.)"""
-    return 0.9 if ip.startswith(("10.", "192.168.", "172.16.", "127.")) else 0.5
+    return 0.9 if is_internal(ip) else 0.5
 
 
 def _time_feats(ts: datetime, role: str, shift=None) -> dict:
@@ -164,7 +185,7 @@ def build_feature_table(df: pd.DataFrame) -> pd.DataFrame:
     shifts = d["shift"] if "shift" in d else [None] * len(d)
     out["offshift_score"] = np.array([offshift_score(hh, r, sh) for hh, r, sh in zip(h, d["role"], shifts)])
     out["ip_reputation"] = d["ip"].map(ip_reputation).to_numpy()
-    out["is_internal_ip"] = d["ip"].str.startswith("10.").astype(float).to_numpy()
+    out["is_internal_ip"] = d["ip"].map(is_internal).astype(float).to_numpy()
 
     for name in FEATURE_NAMES:
         d[name] = np.asarray(out[name], dtype=float)
@@ -221,7 +242,7 @@ class FeatureWindower:
         f.update(_time_feats(ts, str(rec.get("role", "unknown")), rec.get("shift")))
         ip = str(rec.get("ip", "0.0.0.0"))
         f["ip_reputation"] = ip_reputation(ip)
-        f["is_internal_ip"] = 1.0 if ip.startswith("10.") else 0.0
+        f["is_internal_ip"] = 1.0 if is_internal(ip) else 0.0
         return {k: float(f[k]) for k in FEATURE_NAMES}
 
 

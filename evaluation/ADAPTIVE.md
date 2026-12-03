@@ -1,62 +1,64 @@
 # Adaptive attacker: the cost of avoiding the deception gate
 
-Generated 2026-11-21T16:06:30+00:00. **Synthetic data**, 5 seeds, 28 days, 300 users per seed, 996 attack sessions in the evaluation period. The attacker knows the gate and its thresholds and scales its activity towards a legitimate role's average profile until no event is deceived. lambda* = share of its activity rate it can keep (1 = the original attack, 0 = average legitimate behaviour). See the docstring of ml/experiments/adaptive_attacker.py for the model and its limits.
+Generated 2026-12-02T17:33:00+00:00. **Synthetic data**, 5 seeds, 28 days, 300 users per seed, 970 attack sessions in the evaluation period. The attacker knows the gate and its thresholds and scales its activity towards a legitimate role's average profile until no event is deceived. lambda* = share of its activity rate it can keep (1 = the original attack, 0 = average legitimate behaviour). See the docstring of ml/experiments/adaptive_attacker.py for the model and its limits.
 
 ## Detector: xgb
 
 | alpha | gate | median lambda* | mean lambda* | sessions never deceived as they were (lambda* = 1) | sessions keeping >= 50 % |
 |---|---|---|---|---|---|
-| 0.05 | shared threshold | 0.55 | 0.45 | 4.1 % | 52.7 % |
-| 0.05 | per-role, own role | 0.50 | 0.45 | 4.0 % | 51.6 % |
-| 0.05 | per-role, role shopping | 0.47 | 0.43 | 4.5 % | 50.0 % |
-| 0.01 | shared threshold | 0.70 | 0.53 | 6.4 % | 57.9 % |
-| 0.01 | per-role, own role | 0.70 | 0.54 | 5.7 % | 58.0 % |
-| 0.01 | per-role, role shopping | 0.75 | 0.58 | 11.5 % | 62.2 % |
+| 0.05 | shared threshold | 0.65 | 0.48 | 4.0 % | 55.2 % |
+| 0.05 | per-role, own role | 0.65 | 0.47 | 4.1 % | 53.4 % |
+| 0.05 | per-role, role shopping | 0.65 | 0.52 | 5.1 % | 59.1 % |
+| 0.01 | shared threshold | 0.80 | 0.63 | 7.6 % | 66.0 % |
+| 0.01 | per-role, own role | 0.85 | 0.64 | 8.0 % | 67.2 % |
+| 0.01 | per-role, role shopping | 0.90 | 0.70 | 16.0 % | 71.0 % |
 
 Per attack family, alpha = 0.01, median lambda* (shared / per-role / role shopping):
 
 | family | sessions | shared | per-role | role shopping |
 |---|---|---|---|---|
-| brute_force | 55 | 0.00 | 0.00 | 0.00 |
-| brute_force_slow | 19 | 0.00 | 0.00 | 0.00 |
-| credential_stuffing | 397 | 0.85 | 0.85 | 0.90 |
-| ddos_mild | 159 | 0.00 | 0.00 | 0.00 |
-| ddos_severe | 74 | 0.00 | 0.00 | 0.00 |
-| exfiltration | 29 | 0.05 | 0.05 | 0.20 |
-| exfiltration_slow | 188 | 0.90 | 0.90 | 0.90 |
-| insider_offhours | 22 | 0.30 | 0.25 | 0.95 |
-| ransomware | 13 | 0.10 | 0.15 | 0.15 |
-| recon | 40 | 1.00 | 1.00 | 1.00 |
+| brute_force | 39 | 0.00 | 0.00 | 0.00 |
+| brute_force_slow | 23 | 0.00 | 0.00 | 0.00 |
+| credential_stuffing | 408 | 0.85 | 0.90 | 0.95 |
+| ddos_mild | 101 | 0.45 | 0.45 | 0.45 |
+| ddos_severe | 99 | 0.30 | 0.30 | 0.30 |
+| exfiltration | 30 | 0.05 | 0.05 | 0.30 |
+| exfiltration_slow | 189 | 0.90 | 0.90 | 0.95 |
+| insider_offhours | 29 | 0.25 | 0.15 | 0.60 |
+| normal | 1 | 1.00 | 1.00 | 1.00 |
+| ransomware | 16 | 0.12 | 0.17 | 0.50 |
+| recon | 35 | 1.00 | 1.00 | 1.00 |
 
-Role an attacker would shop for at alpha = 0.01: billing, doctor, it_staff (per seed: it_staff, billing, it_staff, it_staff, doctor).
+Role an attacker would shop for at alpha = 0.01: admin, billing, it_staff (per seed: billing, it_staff, billing, it_staff, admin).
 
 ## Detector: iforest
 
 | alpha | gate | median lambda* | mean lambda* | sessions never deceived as they were (lambda* = 1) | sessions keeping >= 50 % |
 |---|---|---|---|---|---|
-| 0.05 | shared threshold | 0.35 | 0.44 | 19.3 % | 35.6 % |
-| 0.05 | per-role, own role | 0.35 | 0.44 | 19.3 % | 36.4 % |
-| 0.05 | per-role, role shopping | 0.40 | 0.49 | 20.4 % | 43.8 % |
-| 0.01 | shared threshold | 1.00 | 0.84 | 54.8 % | 87.6 % |
-| 0.01 | per-role, own role | 1.00 | 0.83 | 55.7 % | 85.4 % |
-| 0.01 | per-role, role shopping | 1.00 | 0.88 | 66.9 % | 90.8 % |
+| 0.05 | shared threshold | 0.70 | 0.64 | 30.7 % | 66.1 % |
+| 0.05 | per-role, own role | 0.65 | 0.63 | 30.6 % | 63.7 % |
+| 0.05 | per-role, role shopping | 0.75 | 0.68 | 31.4 % | 71.0 % |
+| 0.01 | shared threshold | 0.90 | 0.74 | 47.4 % | 76.9 % |
+| 0.01 | per-role, own role | 0.95 | 0.75 | 48.1 % | 79.5 % |
+| 0.01 | per-role, role shopping | 1.00 | 0.81 | 52.7 % | 87.1 % |
 
 Per attack family, alpha = 0.01, median lambda* (shared / per-role / role shopping):
 
 | family | sessions | shared | per-role | role shopping |
 |---|---|---|---|---|
-| brute_force | 55 | 0.30 | 0.30 | 0.30 |
-| brute_force_slow | 19 | 0.65 | 0.65 | 0.65 |
-| credential_stuffing | 397 | 0.85 | 0.85 | 0.95 |
-| ddos_mild | 159 | 1.00 | 1.00 | 1.00 |
-| ddos_severe | 74 | 1.00 | 1.00 | 1.00 |
-| exfiltration | 29 | 0.20 | 0.20 | 0.25 |
-| exfiltration_slow | 188 | 1.00 | 1.00 | 1.00 |
-| insider_offhours | 22 | 1.00 | 1.00 | 1.00 |
-| ransomware | 13 | 0.50 | 0.50 | 0.65 |
-| recon | 40 | 1.00 | 1.00 | 1.00 |
+| brute_force | 39 | 0.00 | 0.00 | 0.00 |
+| brute_force_slow | 23 | 0.10 | 0.10 | 0.10 |
+| credential_stuffing | 408 | 0.60 | 0.65 | 0.80 |
+| ddos_mild | 101 | 1.00 | 1.00 | 1.00 |
+| ddos_severe | 99 | 1.00 | 1.00 | 1.00 |
+| exfiltration | 30 | 0.23 | 0.25 | 0.43 |
+| exfiltration_slow | 189 | 1.00 | 1.00 | 1.00 |
+| insider_offhours | 29 | 1.00 | 1.00 | 1.00 |
+| normal | 1 | 1.00 | 1.00 | 1.00 |
+| ransomware | 16 | 0.40 | 0.40 | 0.47 |
+| recon | 35 | 1.00 | 1.00 | 1.00 |
 
-Role an attacker would shop for at alpha = 0.01: admin, doctor, it_staff (per seed: it_staff, it_staff, admin, doctor, doctor).
+Role an attacker would shop for at alpha = 0.01: admin, billing, doctor, it_staff (per seed: doctor, it_staff, billing, doctor, admin).
 
 ## Reading the tables
 

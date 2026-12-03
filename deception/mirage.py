@@ -119,6 +119,7 @@ def decide(
     user_id: str = "",
     context: dict | None = None,
     endpoint: str = "",
+    anomaly_score: float | None = None,
 ) -> DeceptionVerdict:
     """
     Decide the deception mode for an incoming request.
@@ -162,11 +163,13 @@ def decide(
     # thresholds carried no such bound.
     gate = _load_gate()
     group = (context or {}).get("role") or ("unauthenticated" if not user_id else None)
-    running = max(_RUNNING_MAX.get(session_id, 0.0), float(raw_score))
-    _RUNNING_MAX[session_id] = running
     if gate is None:
         verdict.reason = "no_calibrated_gate (run scripts/calibrate_deception.py); fail-safe: no deception"
         return verdict
+    # A gate fitted on the tie-broken score (raw score + small weight x Isolation-Forest anomaly, see
+    # safe_deception.tiebreak_score) scores events the same way; an event without anomaly_score is scored as anomaly 0.
+    running = max(_RUNNING_MAX.get(session_id, 0.0), gate.event_score(raw_score, anomaly_score))
+    _RUNNING_MAX[session_id] = running
     level = gate.level(running, group)
     if level == "none":
         tn, _ = gate.thresholds(group)

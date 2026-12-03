@@ -1,6 +1,6 @@
 # SentiHealth
 
-**Intrusion detection and response for hospital information systems, with a provable bound on how often legitimate staff are served decoy data.**
+**Intrusion detection and response for hospital information systems, with a bound on how often legitimate staff are served decoy data, proven under exchangeability and tested where it fails.**
 
 [![ci](https://github.com/Riya-337/SentiHealth/actions/workflows/ci.yml/badge.svg)](https://github.com/Riya-337/SentiHealth/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12%2B-blue?logo=python&logoColor=white)
@@ -8,7 +8,7 @@
 
 SentiHealth watches activity on a hospital EHR (electronic health record) server, scores every user and IP with calibrated machine-learning models, and responds in proportion to the risk: logging, throttling, account locks, or blocking after an administrator approves with MFA. Every action goes into a tamper-evident audit log.
 
-Its research contribution is **safety-bounded deception**. Serving fake patient records to an attacker is a strong defence, but serving them to a clinician by mistake can harm a patient. SentiHealth decides when to deceive with a per-role conformal gate that guarantees, for every staff role, that a legitimate session is deceived with probability at most α (for example 1 %), as long as each role's behaviour stays comparable to its calibration period. The experiments test that condition, including where it fails.
+Its research contribution is **safety-bounded deception**. Serving fake patient records to an attacker is a strong defence, but serving them to a clinician by mistake can harm a patient. SentiHealth decides when to deceive with a per-role conformal gate that bounds, for every staff role with enough calibration sessions (about 99 for α = 1 %; with fewer the gate switches itself off for that role), the probability that a legitimate session is deceived by α (for example 1 %), as long as each role's behaviour stays comparable to its calibration period. Measured with time-ordered calibration the bound is slightly exceeded for sessions outside the calibration mix (weekends, off-hours); [`evaluation/GATE_RECALIBRATION.md`](evaluation/GATE_RECALIBRATION.md) shows why and the fix (role x day-type groups and a 0.7 margin). The experiments test that condition, including where it fails.
 
 > Built by [Riya Aggarwal](https://github.com/Riya-337), RV College of Engineering, Bengaluru · Unisys Innovation Program 2026: Top 50 nationally.
 
@@ -46,11 +46,11 @@ The bound covers the whole session, so the repeated per-event decisions do not a
 | XGBoost | shared threshold | 0.77 % | 5 / 145 | 8.48 % | 68.4 % |
 | XGBoost | per-event conformal | 1.39 % | 10 / 145 | 16.11 % | 75.2 % |
 
-The overall rate matches α, and the per-role gate leaves no role of five or more people significantly above it, with either detector; a shared threshold and per-event calibration do. The one-decision-per-day experiment agrees (0 / 145 for the per-role gate, up to 5 / 145 for a shared threshold). What remains is individual: in roles of two or three people, one person whose behaviour changes between calibration and evaluation can push the role's rate up (XGBoost worst role 6.7 %; one user goes from 5 of 355 sessions deceived to 62 of 381). The detector with the lowest false-deception rates also catches few insiders. Details: [`evaluation/CERT_SESSIONS.md`](evaluation/CERT_SESSIONS.md), [`evaluation/CERT_R42.md`](evaluation/CERT_R42.md) and the analysis in [`docs/research_safe_deception.md`](docs/research_safe_deception.md#33-cert-insider-threat-r42-public-benchmark).
+The overall rate matches α, and the per-role gate leaves no role of five or more people significantly above it, with either detector; a shared threshold and per-event calibration do. The one-decision-per-day experiment agrees (0 / 145 for the per-role gate at α = 1 %; the XGBoost one-decision-per-day run shows 5 / 145 at α = 0.1 and 6 / 145 at α = 0.05, see `evaluation/CERT_SESSIONS.md`). What remains is individual: in roles of two or three people, one person whose behaviour changes between calibration and evaluation can push the role's rate up (XGBoost worst role 6.7 %; one user goes from 5 of 355 sessions deceived to 62 of 381). The detector with the lowest false-deception rates also catches few insiders. Details: [`evaluation/CERT_SESSIONS.md`](evaluation/CERT_SESSIONS.md), [`evaluation/CERT_R42.md`](evaluation/CERT_R42.md) and the analysis in [`docs/research_safe_deception.md`](docs/research_safe_deception.md#33-cert-insider-threat-r42-public-benchmark).
 
 **Other findings.**
 - On **WUSTL-EHMS-2020** (a public healthcare network testbed), XGBoost reaches F1 1.00 only because of identifier columns (addresses, ports, MACs). Without them F1 is 0.71. [`evaluation/WUSTL_EHMS.md`](evaluation/WUSTL_EHMS.md)
-- Calibrating on single events instead of whole sessions fails: on the simulator it deceives 61 % of legitimate sessions at α = 1 %, against 1.2 % for the session-level gate. Under behaviour drift the bound can be exceeded (2.9 % at α = 1 %), and recalibrating on the last 7 days restores it. [`evaluation/DECEPTION.md`](evaluation/DECEPTION.md)
+- Calibrating on single events instead of whole sessions fails: on the simulator (regenerated 2026-12-02 with the retrained models) it deceives 98.6 % of legitimate sessions at α = 0.1 and 91.9 % at α = 0.05, against 9.8 % and 5.0 % for the per-role session-level gate. Under a behaviour drift (legitimate read rates ×1.8) the bound is exceeded with a stale calibration (2.1 % with XGBoost and 6.9 % with the Isolation Forest, at α = 1 %), and recalibrating on the last 7 days restores it (0.9 %). [`evaluation/DECEPTION.md`](evaluation/DECEPTION.md)
 - An attacker who knows the thresholds must slow loud attacks (brute force, DDoS, fast exfiltration) to near-normal behaviour to avoid deception, while already-slow attacks evade cheaply. Per-role thresholds can be exploited by an attacker who controls an account of the most permissive role. [`evaluation/ADAPTIVE.md`](evaluation/ADAPTIVE.md)
 
 ---
@@ -96,16 +96,32 @@ Security notes: every user enrols in TOTP MFA; sessions are stored hashed with a
 
 No public dataset of hospital EHR access logs with labelled attacks exists, so `ml/simulate_events.py` generates minute-level activity for 120 users over 14 days, with ten attack families including stealthy ones (low-and-slow brute force, slow exfiltration, off-hours insider access). One family, `credential_stuffing`, is held out of training. Models are trained with a temporal split (70 % train, 15 % validation and calibration, 15 % test) on 29 windowed features per user and IP.
 
-Test period (50,130 rows, 562 attacks), **synthetic data**:
+Test period (49,294 rows: 48,601 Low, 526 Medium, 167 High), **synthetic data**. The simulator was changed on 2026-12-02 so that staff log in many times a day and workstations have different CPU levels (the first version logged in once a day and made a real EHR look abnormal). That made the test set harder, so these numbers are lower than in earlier versions:
 
 | System | Macro F1 | High-tier recall | High-tier precision |
 |---|---|---|---|
-| XGBoost, calibrated (deployed) | 0.974 | 0.997 | 0.981 |
-| Random Forest, calibrated | 0.972 | 1.000 | 0.981 |
-| Earlier five-model ensemble | 0.958 | 0.994 | 0.983 |
-| Expert rules only | 0.556 | 0.997 | 0.616 |
+| XGBoost, calibrated | 0.879 | 0.958 | 0.693 |
+| XGBoost + cost policy | 0.882 | 0.988 | 0.688 |
+| Random Forest, calibrated, + cost policy (selected by `ml/train.py` on validation macro-F1; single seed) | 0.977 | 0.988 | 0.988 |
+| Expert rules only | 0.475 | 0.976 | 0.335 |
+
+The Random Forest's lead in this table is mostly one seed: over 7 seeds the macro-F1 difference is +0.02 (95 % CI -0.01 to +0.05) and High precision +0.08 (CI -0.04 to +0.19), and campaign-level detection is equal. No leakage was found (`evaluation/RF_VS_XGB.md`). Treat the two models as equivalent on this data; `ml/train.py` currently picks the Random Forest, and picked it in 5 of 7 seeds.
 
 These numbers show the pipeline works on data written by the same author as the features; they are not evidence of performance in a real hospital. Full report: [`evaluation/REPORT.md`](evaluation/REPORT.md).
+
+---
+
+### What each tier does
+
+(The same table, the current settings, the gate's calibration progress, the OpenEMR result and every study report are shown in the dashboard under **Models & Research -> Model & evidence**.)
+
+| Tier | Meaning | Action |
+|---|---|---|
+| Low | normal for this user and address | log only |
+| Medium | unusual, or a rule fired (4-15 failed logins, or an unsupervised-detector flag) | restrict and alert an analyst |
+| High | model, rule or range guard says attack | throttle and wait for a human; the deception gate can serve decoys once its threshold is calibrated |
+
+The range guard raises an event to High when its 5-minute or 1-hour chart reads or export volume is more than 3 times the 99.9th percentile of normal training rows (`models/decision_policy.json`).
 
 ---
 
@@ -172,6 +188,12 @@ GitHub Actions trains the models and runs the full suite on every push.
 | CERT r4.2 feature ablation | `python3 ml/datasets/cert_r42.py experiment --ablation scenario_web` | `evaluation/CERT_R42_NO_SCENARIO_WEB.md` |
 | CERT r4.2 event-level sessions | `python3 ml/datasets/cert_sessions.py` (after `cert_r42.py all`) | `evaluation/CERT_SESSIONS.md` |
 | Adaptive attacker (synthetic) | `python3 ml/experiments/adaptive_attacker.py` | `evaluation/ADAPTIVE.md` |
+| Black-box attacker (synthetic) | `python3 ml/experiments/blackbox_attacker.py --seed 0` (seeds 0-5, then `--aggregate`) | `evaluation/BLACKBOX_ATTACKER.md` |
+| Baselines and ablations (synthetic) | `python3 ml/experiments/baselines_ablation.py --seeds 5` | `evaluation/BASELINES.md` |
+| Deception gate vs population size | `python3 ml/experiments/gate_scaling.py run --sizes 120 300 600 1200 --seeds 8` then `cert`, `report` | `evaluation/GATE_SCALING.md` |
+| Random Forest vs XGBoost, average | `python3 ml/experiments/rf_vs_xgb.py` and `ml/experiments/ensemble_avg.py` | `evaluation/RF_VS_XGB.md`, `MODEL_CHOICE.md` |
+| Unsupervised layer variants | `python3 ml/experiments/unsupervised_layer.py` | `evaluation/UNSUPERVISED_LAYER.md` |
+| OpenEMR end to end | see "Protecting a real EHR"; `python3 ml/experiments/openemr_eval.py --minutes 20 --warmup 60` | `evaluation/OPENEMR.md` |
 
 Public datasets are not redistributed; the fetch script downloads them from their original sources. CERT r4.2 is a 4.8 GB download; the archive can be deleted after extraction.
 
@@ -199,17 +221,20 @@ SentiHealth/
 ├── config/         thresholds, policies, roster (secrets are created at first run)
 ├── models/         model manifest and decision policy (trained models are not committed)
 ├── deploy/         Dockerfiles
-└── docs/           research note, theory (proofs), related work
+└── docs/           presentation guide (PRESENTATION_GUIDE.md), research note, theory (proofs), related work, known issues
 ```
 
 ---
 
 ## Limitations
 
-- **Synthetic EHR data.** The detection models are trained and evaluated on simulated hospital activity. The deception gate is also evaluated on two public datasets, but CERT r4.2 is itself synthetic.
+- **Simulated activity, no live hospital data.** The detection models are trained and evaluated on simulated hospital activity. The deception gate is also evaluated on two public datasets (CERT r4.2, which is itself synthetic, and WUSTL-EHMS-2020). SentiHealth has not been run on logs from a hospital in production.
+- **The live deception gate is off until it has data.** `models/deception_gate.json` has an infinite threshold until about 99 verified-legitimate sessions per role (about 142 with the default 0.7 margin) exist; your live threat log has no roles, so only the pooled threshold applies. Live calibration excludes sessions that reached High, which biases the realised rate above α in a way Proposition 3 does not cover.
+- **Settings tuned on the simulator.** The range guard (3 times the 99.9th percentile of simulated normal volume), the sustained-flag counts and the Isolation-Forest thresholds come from the simulator. A real hospital's bulk exports and batch jobs will exceed those limits: retrain on the site's own data before relying on High alarms.
+- **The OpenEMR result is one run.** 12 scripted staff, 242 steady-state staff events and 10 attack identities; the design choices followed earlier looks at the same traffic (five versions are kept), the run depends on per-actor forged X-Forwarded-For addresses (`OPENEMR_TRUST_FORWARDED=1`, off by default) and a lab container's CPU.
 - **The guarantee needs exchangeability.** It assumes future legitimate sessions resemble the calibration sessions. Under drift it can be exceeded until the gate is recalibrated.
 - **Single-node audit log.** Hash chaining and anchoring make tampering detectable, not impossible, for an attacker with root on the host.
-- **Mock EHR.** The protected system is a small Node.js app, not a production EHR (for example via HL7 FHIR).
+- **Measured on a real EHR, but with scripted staff.** `deploy/openemr` protects OpenEMR 7.0.3 through its audit log and its FHIR API (see above). Scoring one recorded 80-minute run (27,602 log rows, 12 scripted staff, 10 attack identities): none of the 12 staff accounts ever reached Medium or High; all 10 attack identities reached at least Medium and 9 reached High (brute force in 4 s, credential stuffing in about 80 s, fast stolen logins in 83-136 s). The slow stolen login stayed at Medium. The thresholds were set on the simulator, not on this traffic. Five versions of this measurement, including the earlier models that flagged staff heavily, are in `evaluation/OPENEMR.md`. The staff and the 80 patients are invented, so this is not hospital data.
 
 ## License
 

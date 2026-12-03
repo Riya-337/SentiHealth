@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Eye, EyeOff, ShieldAlert, BellOff, Unlock, FileDown, ThumbsUp, ThumbsDown, Activity, Play } from "lucide-react";
+import { GuidedDemo } from "@/components/dashboard/DemoPanel";
 import { apiFetch, apiJson, ask, askTotp, authToken, isDemoMode } from "@/lib/api";
 
 /* ---------------------------------------------------------------- privacy: pseudonymised identifiers */
@@ -82,7 +83,7 @@ export function ApiHealth() {
   const [state, setState] = useState<"ok" | "down" | "checking">("checking");
   useEffect(() => {
     const check = () =>
-      apiFetch("/healthz")
+      apiFetch("/api/healthz")
         .then((r) => setState(r.ok ? "ok" : "down"))
         .catch(() => setState("down"));
     check();
@@ -420,6 +421,7 @@ export function ModelHealthCard() {
                 </button>
               ))}
             </div>
+            <GuidedDemo />
           </div>
         </div>
       )}

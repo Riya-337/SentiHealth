@@ -55,6 +55,23 @@ from drift import training_stats  # noqa: E402
 import shutil  # noqa: E402
 
 # how the legacy eight features are read off the windowed ones (mirrors features.legacy_eight)
+MIN_CALIBRATION_PER_CLASS = 5
+
+
+def _calibrate(model, X_val, y_val, label: str):
+    """Isotonic calibration on the validation period. Isotonic calibration needs every tier in the validation
+    data (it crashed when the validation period had no Medium rows). If a tier has fewer than
+    MIN_CALIBRATION_PER_CLASS rows there, the model is used uncalibrated and the run says so."""
+    counts = np.bincount(np.asarray(y_val, dtype=int), minlength=3)
+    if (counts < MIN_CALIBRATION_PER_CLASS).any():
+        print(f"WARNING: {label} not calibrated: validation tier counts {counts.tolist()} (need >= {MIN_CALIBRATION_PER_CLASS} "
+              f"in each). Using the model's own probabilities; train on a longer period for calibrated ones.")
+        return model
+    cal = CalibratedClassifierCV(FrozenEstimator(model), method="isotonic")
+    cal.fit(X_val, y_val)
+    return cal
+
+
 _LEGACY_MAP = {'failed_logins': 'f5_login_failures', 'cpu_usage': 'f5_cpu_max', 'memory_spike': 'f5_mem_spike',
                'ehr_access_per_hour': 'f1h_ehr_reads', 'lateral_movement_events': 'f1h_internal_hosts_max',
                'data_export_volume_kb': 'f1h_export_kb', 'access_time_deviation': 'offshift_score',
@@ -74,7 +91,7 @@ def archive_previous(models_dir: str) -> str | None:
     os.makedirs(dest, exist_ok=True)
     for name in os.listdir(models_dir):
         src = os.path.join(models_dir, name)
-        if os.path.isfile(src) and (name.endswith(".pkl") or name in ("feature_spec.json", "model_manifest.json", "decision_policy.json")):
+        if os.path.isfile(src) and (name.endswith(".pkl") or name in ("feature_spec.json", "model_manifest.json", "model_manifest.sig", "decision_policy.json")):
             shutil.copy2(src, os.path.join(dest, name))
     return dest
 
@@ -120,6 +137,8 @@ def main() -> None:
     ap.add_argument("--events", default=os.path.join(DATA_DIR, "events_sim.jsonl.gz"))
     ap.add_argument("--holdout-family", default="credential_stuffing")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--supervised", choices=["rf_calibrated", "xgb_calibrated", "auto"], default="rf_calibrated",
+                    help="which calibrated model the live scorer uses (default: the Random Forest; 'auto' picks by validation macro-F1)")
     ap.add_argument("--legacy", action="store_true", help="also train the old five-model ensemble for the ablation")
     ap.add_argument("--max-legacy-rows", type=int, default=20000, help="SVM cannot train on 200k rows; the legacy models use a stratified subsample")
     a = ap.parse_args()
@@ -161,8 +180,7 @@ def main() -> None:
         if best is None or f1 > best[0]:
             best = (f1, name, m)
     xgb = best[2]
-    cal = CalibratedClassifierCV(FrozenEstimator(xgb), method="isotonic")
-    cal.fit(X_all[va], y_all[va])
+    cal = _calibrate(xgb, X_all[va], y_all[va], "XGBoost")
     path = os.path.join(MODELS_DIR, "xgb_calibrated.pkl")
     with open(path, "wb") as f:
         pickle.dump({"name": f"xgb_calibrated[{best[1]}]", "model": cal, "raw": xgb, "feature_names": FEATURE_NAMES,
@@ -176,15 +194,20 @@ def main() -> None:
                                 random_state=a.seed, n_jobs=-1)
     rf.fit(X_all[tr], y_all[tr])
     rf_f1 = f1_score(y_all[va], rf.predict(X_all[va]), average="macro")
-    rf_cal = CalibratedClassifierCV(FrozenEstimator(rf), method="isotonic")
-    rf_cal.fit(X_all[va], y_all[va])
+    rf_cal = _calibrate(rf, X_all[va], y_all[va], "Random Forest")
     path = os.path.join(MODELS_DIR, "rf_calibrated.pkl")
     with open(path, "wb") as f:
         pickle.dump({"name": "rf_calibrated", "model": rf_cal, "raw": rf, "feature_names": FEATURE_NAMES, "val_macro_f1": float(rf_f1)}, f)
     manifest["rf_calibrated"] = sha256(path)
     print(f"Random Forest: validation macro-F1 {rf_f1:.4f}, calibrated; {time.time() - t0:.1f}s")
     # the live scorer uses whichever single model did better on validation
-    supervised_choice = "rf_calibrated" if rf_f1 > best[0] else "xgb_calibrated"
+    # Fixed choice (evaluation/MODEL_CHOICE.md): picking by validation macro-F1 chose the model that was better on test in
+    # only 4 of 8 seeds, so the deployed model changed with the seed. The Random Forest is nominally ahead, has lower
+    # variance and removes that lottery; XGBoost is still trained and reported. `--supervised auto` restores the old rule.
+    if a.supervised == "auto":
+        supervised_choice = "rf_calibrated" if rf_f1 > best[0] else "xgb_calibrated"
+    else:
+        supervised_choice = a.supervised
     print(f"-> live model: {supervised_choice}")
 
     # ---------------------------------------------------------------- 2. Isolation Forest on normal rows
@@ -195,6 +218,7 @@ def main() -> None:
     iso.fit(X_all[normal_tr])
     s_val_normal = -iso.score_samples(X_all[va & (fam == "normal")])
     thresholds = {f"fpr_{int(q * 100)}pct": float(np.quantile(s_val_normal, 1 - q)) for q in (0.01, 0.05, 0.10)}
+    thresholds["fpr_0p5pct"] = float(np.quantile(s_val_normal, 1 - 0.005))
     path = os.path.join(MODELS_DIR, "iforest.pkl")
     with open(path, "wb") as f:
         pickle.dump({"model": iso, "feature_names": FEATURE_NAMES, "thresholds": thresholds}, f)
@@ -202,8 +226,17 @@ def main() -> None:
     print(f"Isolation Forest fitted on {int(normal_tr.sum()):,} normal rows in {time.time() - t0:.1f}s; thresholds {thresholds}")
 
     # ---------------------------------------------------------------- 3. decision policy
+    # Range guard: tree models cannot extrapolate beyond the activity they were trained on, so an event whose
+    # volume is far above anything normal staff did in training is raised to High by a rule. The limit comes
+    # from NORMAL training rows only (99.9th percentile) times RANGE_FACTOR; it is not tuned on any evaluation.
+    normal_range = {col: float(np.quantile(F.loc[normal_tr, col].to_numpy(dtype=float), 0.999))
+                    for col in ("f5_ehr_reads", "f1h_ehr_reads", "f5_export_kb", "f1h_export_kb")}
     policy = {"cost_matrix": cost_matrix(), "tiers": TIERS, "rule": "argmin_j sum_i p_i * C[i][j]",
-              "supervised_model": supervised_choice}
+              "supervised_model": supervised_choice, "range_guard": {"factor": 3.0, "normal_p999": normal_range},
+              # Sustained unsupervised flags (evaluation/UNSUPERVISED_LAYER.md): one stray Isolation-Forest flag is noise
+              # (it put 44 % of legitimate sessions at Medium). Medium needs `medium_flags` flags of the same user@ip within
+              # `window_min` minutes; High needs `high_flags` flags AND support from the supervised model or a rule.
+              "unsupervised": {"threshold": "fpr_0p5pct", "window_min": 15, "medium_flags": 3, "high_flags": 5}}
     with open(os.path.join(MODELS_DIR, "decision_policy.json"), "w") as f:
         json.dump(policy, f, indent=2)
 
@@ -255,6 +288,8 @@ def main() -> None:
         json.dump(spec, f, indent=2)
     with open(os.path.join(MODELS_DIR, "model_manifest.json"), "w") as f:
         json.dump(manifest, f, indent=2)
+    from model_integrity import seal
+    seal(MODELS_DIR)   # sign the manifest: the scorer refuses unsigned or changed model files
     # model registry: one line per training run, newest last (scripts/model_rollback.py reads it)
     reg_path = os.path.join(MODELS_DIR, "registry.json")
     registry = []

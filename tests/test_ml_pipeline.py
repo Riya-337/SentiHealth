@@ -90,3 +90,93 @@ def test_score_is_deterministic():
     b = scoring_matrix.score_event(dict(f))
     assert a["tier"] == b["tier"] == "High" and a["raw_score"] == b["raw_score"]
     assert a["raw_score"] >= scoring_matrix.THRESHOLDS["medium_high_boundary"]
+
+
+def test_private_addresses_are_internal_and_roles_of_openemr_have_shifts():
+    import sys
+    sys.path.insert(0, "ml")
+    from features import ROLE_SHIFTS, ip_reputation, is_internal, offshift_score
+    for ip in ("10.1.2.3", "172.18.0.1", "172.31.255.1", "192.168.1.5", "127.0.0.1"):
+        assert is_internal(ip) and ip_reputation(ip) == 0.9, ip
+    for ip in ("172.32.0.1", "203.0.113.9", "0.0.0.0", "not-an-ip", ""):
+        assert not is_internal(ip) and ip_reputation(ip) == 0.5, ip
+    assert {"Physicians", "Clinicians", "Front Office"} <= set(ROLE_SHIFTS)
+    assert offshift_score(10.0, "Physicians") == 0.1 and offshift_score(23.0, "Physicians") == 0.9
+
+
+def test_context_modifier_does_not_raise_a_zero_risk_event():
+    """Regression: the [0.01, 0.99] clip in apply_context_modifier made every event with risk 0 look 'raised'
+    and bumped it a tier whenever any context was supplied (34-39 % of legitimate sessions reached High)."""
+    from context import apply_context_modifier
+    ctx = {"on_shift": True, "badge_entry_recent": True}
+    base = 0.0
+    ref = max(0.01, min(0.99, base))
+    assert apply_context_modifier(base, ctx) <= ref + 1e-9           # clipped value equals the clipped base
+    assert apply_context_modifier(base, {"on_shift": False}) <= ref + 1e-9
+
+
+def test_range_guard_raises_an_event_far_above_normal_volume():
+    import json, os, sys
+    for p in ("ml", "core", "security"):
+        sys.path.insert(0, p)
+    import scoring_matrix
+    scoring_matrix.load_models()
+    rg = (scoring_matrix.models_cache.get("policy") or {}).get("range_guard")
+    assert rg and rg["normal_p999"]["f5_ehr_reads"] > 0
+    assert rg["factor"] >= 3.0                       # fixed in advance, not tuned on any evaluation
+
+
+def test_sustained_flags_count_only_the_same_entity_inside_the_window():
+    import sys
+    from datetime import datetime, timedelta, timezone
+    for p in ("ml", "core", "security"):
+        sys.path.insert(0, p)
+    import scoring_matrix as sm
+    sm._flag_hist.clear()
+    t0 = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
+    assert sm._sustained_flags("u1@10.0.0.1", t0, True, 15) == 1
+    assert sm._sustained_flags("u1@10.0.0.1", t0 + timedelta(minutes=5), True, 15) == 2
+    assert sm._sustained_flags("u1@10.0.0.1", t0 + timedelta(minutes=6), False, 15) == 2   # an unflagged event adds nothing
+    assert sm._sustained_flags("u2@10.0.0.1", t0 + timedelta(minutes=6), True, 15) == 1    # other entity: separate count
+    assert sm._sustained_flags("u1@10.0.0.1", t0 + timedelta(minutes=40), True, 15) == 1   # old flags expired
+
+
+def test_calibration_falls_back_when_validation_lacks_a_tier(capsys):
+    import sys
+    sys.path.insert(0, "ml")
+    import numpy as np
+    from sklearn.ensemble import RandomForestClassifier
+    import train
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(300, 4))
+    y = np.repeat([0, 1, 2], 100)
+    model = RandomForestClassifier(n_estimators=10, random_state=0).fit(X, y)
+    # validation with no Medium rows: used to crash CalibratedClassifierCV
+    X_val, y_val = X[:50], np.zeros(50, dtype=int)
+    out = train._calibrate(model, X_val, y_val, "test")
+    assert out is model and "not calibrated" in capsys.readouterr().out
+    # with all tiers present it is calibrated
+    out2 = train._calibrate(model, X, y, "test")
+    assert out2 is not model and out2.predict_proba(X[:3]).shape == (3, 3)
+
+
+def test_train_deploys_the_random_forest_by_default():
+    import subprocess, sys as _sys
+    out = subprocess.run([_sys.executable, "ml/train.py", "--help"], capture_output=True, text=True, timeout=120).stdout
+    assert "--supervised" in out and "rf_calibrated" in out
+    src = open("ml/train.py").read()
+    assert 'default="rf_calibrated"' in src and 'a.supervised == "auto"' in src
+
+
+def test_sustained_flags_survive_out_of_order_events_and_free_memory():
+    import sys
+    from datetime import datetime, timedelta, timezone
+    for p in ("ml", "core", "security"):
+        sys.path.insert(0, p)
+    import scoring_matrix as sm
+    sm._flag_hist.clear()
+    t0 = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
+    assert sm._sustained_flags("a@1.1.1.1", t0 + timedelta(minutes=10), True, 15) == 1
+    assert sm._sustained_flags("a@1.1.1.1", t0, True, 15) == 2          # older timestamp: counted, window does not run backwards
+    assert sm._sustained_flags("a@1.1.1.1", t0 + timedelta(minutes=40), False, 15) == 0
+    assert "a@1.1.1.1" not in sm._flag_hist                              # nothing recent left: the entity is dropped

@@ -34,6 +34,7 @@ pycparser==3.12
 Pygments==2.21.0
 pyngrok==9.1.4
 PyOTP==2.10.0
+PyMySQL==1.1.1
 pyparsing==3.3.3
 python-dateutil==4.0.0
 python-dotenv==1.2.4

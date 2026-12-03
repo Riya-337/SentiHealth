@@ -14,13 +14,13 @@ export default defineConfig({
   },
   vite: {
     server: {
-      port: 8000,
+      port: Number(process.env.PORT ?? 8000),
       host: "0.0.0.0",
       allowedHosts: true,
       proxy: {
         // Forward all /api/* requests to Flask dashboard on port 5001
         "/api": {
-          target: "http://localhost:5001",
+          target: process.env.SENTIHEALTH_API_URL ?? "http://localhost:5001",
           changeOrigin: true,
           secure: false,
         },

@@ -13,13 +13,15 @@ type Enrol = { otpauth_uri: string; qr_svg: string; backup_codes: string[]; totp
 /**
  * First-run wizard. Replaces "read the TOTP secret off the server console": the admin sets a
  * password, scans a QR code and downloads the backup codes. The backend refuses this route as soon
- * as the default password is gone, so it cannot be used to take over an installed system.
+ * as the default password is gone, and until then it needs the one-time setup code that the server prints
+ * in its console, so only someone with access to the server can complete it.
  */
 function SetupWizard() {
   const router = useRouter();
   const [status, setStatus] = useState<"checking" | "needed" | "done" | "unreachable">("checking");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [enrol, setEnrol] = useState<Enrol | null>(null);
@@ -34,6 +36,7 @@ function SetupWizard() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (code.trim() === "") return setError("Enter the setup code from the server console.");
     if (password.length < 12) return setError("Use at least 12 characters.");
     if (password !== confirm) return setError("The two passwords differ.");
     setBusy(true);
@@ -41,7 +44,7 @@ function SetupWizard() {
       const r = await apiFetch("/api/setup/complete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password, setup_token: code.trim() }),
       });
       const d = await r.json();
       if (!r.ok || !d.success) return setError(d.message || "Setup failed.");
@@ -90,7 +93,8 @@ function SetupWizard() {
             <p className="text-sm text-muted-foreground">
               Step 1 of 3: choose the administrator password. The default one stops working immediately.
             </p>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="New admin password (12+ characters)" className="h-12 w-full rounded-xl border border-input bg-card px-4 text-sm" autoFocus />
+            <input type="text" value={code} onChange={(e) => setCode(e.target.value)} placeholder="Setup code (printed in the server console)" className="h-12 w-full rounded-xl border border-input bg-card px-4 font-mono-sec text-sm" autoFocus autoComplete="off" />
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="New admin password (12+ characters)" className="h-12 w-full rounded-xl border border-input bg-card px-4 text-sm" />
             <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Repeat the password" className="h-12 w-full rounded-xl border border-input bg-card px-4 text-sm" />
             {error && <p className="text-[12.5px] text-alert">{error}</p>}
             <button type="submit" disabled={busy} className="h-12 w-full rounded-xl bg-gradient-sentinel text-[13px] font-semibold uppercase tracking-[0.2em] text-white disabled:opacity-60">

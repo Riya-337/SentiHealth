@@ -1,0 +1,1299 @@
+{
+  "holdout_family": "credential_stuffing",
+  "iforest_thresholds_from_validation_normals": {
+    "1.0%": 0.5315385105097307,
+    "0.5%": 0.5628805762473442,
+    "0.1%": 0.6597764882640362
+  },
+  "n_test_rows": 49329,
+  "results": [
+    {
+      "variant": "S0 supervised + rules",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.040697674418604654,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.5
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 0.17142857142857143,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.0,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 0.9859154929577465,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.4909090909090909,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 0.75,
+          "campaign_high": 0.0
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 0.9705882352941176,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 0.0,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 0.0,
+          "campaign_high": 0.0
+        }
+      },
+      "normal_row_medium_plus": 4.120567814244803e-05,
+      "normal_row_high": 4.120567814244803e-05,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.011627906976744186,
+      "legit_session_high": 0.011627906976744186,
+      "attack_row_medium_plus": 0.8093434343434344,
+      "attack_row_high": 0.2297979797979798
+    },
+    {
+      "variant": "S1 deployed (dissent at 1 %)",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.040697674418604654,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.5
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 1.0,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.0,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.9454545454545454,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 1.0,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        }
+      },
+      "normal_row_medium_plus": 0.025938974390671034,
+      "normal_row_high": 4.120567814244803e-05,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.4418604651162791,
+      "legit_session_high": 0.011627906976744186,
+      "attack_row_medium_plus": 0.9924242424242424,
+      "attack_row_high": 0.2297979797979798
+    },
+    {
+      "variant": "S2 dissent at 0.5%",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.040697674418604654,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.5
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 1.0,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.0,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.8181818181818182,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 1.0,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        }
+      },
+      "normal_row_medium_plus": 0.009827554236973854,
+      "normal_row_high": 4.120567814244803e-05,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.31976744186046513,
+      "legit_session_high": 0.011627906976744186,
+      "attack_row_medium_plus": 0.9747474747474747,
+      "attack_row_high": 0.2297979797979798
+    },
+    {
+      "variant": "S2 dissent at 0.1%",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.040697674418604654,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.5
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 1.0,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.0,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 0.9859154929577465,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.4909090909090909,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 0.75,
+          "campaign_high": 0.0
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 0.9705882352941176,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 0.625,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 0.75,
+          "campaign_high": 0.0
+        }
+      },
+      "normal_row_medium_plus": 0.0010095391144899768,
+      "normal_row_high": 4.120567814244803e-05,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.11627906976744186,
+      "legit_session_high": 0.011627906976744186,
+      "attack_row_medium_plus": 0.8964646464646465,
+      "attack_row_high": 0.2297979797979798
+    },
+    {
+      "variant": "S3 sustained >= 3 flags in 15 min -> High",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9883720930232558,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 1.0,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.7777777777777778,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.990909090909091,
+          "row_high": 0.9181818181818182,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 1.0,
+          "row_high": 0.875,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        }
+      },
+      "normal_row_medium_plus": 0.03698209613284711,
+      "normal_row_high": 0.029997733687702165,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.4418604651162791,
+      "legit_session_high": 0.29069767441860467,
+      "attack_row_medium_plus": 0.9987373737373737,
+      "attack_row_high": 0.9103535353535354
+    },
+    {
+      "variant": "S4 sustained >= 3 and (supervised or rule >= Medium) -> High",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9883720930232558,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 1.0,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.7777777777777778,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.9454545454545454,
+          "row_high": 0.4727272727272727,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.75
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 1.0,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        }
+      },
+      "normal_row_medium_plus": 0.025938974390671034,
+      "normal_row_high": 4.120567814244803e-05,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.4418604651162791,
+      "legit_session_high": 0.011627906976744186,
+      "attack_row_medium_plus": 0.9924242424242424,
+      "attack_row_high": 0.7777777777777778
+    },
+    {
+      "variant": "S3 sustained >= 5 flags in 15 min -> High",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9738372093023255,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 1.0,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.5555555555555556,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.990909090909091,
+          "row_high": 0.8,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 1.0,
+          "row_high": 0.75,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        }
+      },
+      "normal_row_medium_plus": 0.029585676906277687,
+      "normal_row_high": 0.01769783876218143,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.4418604651162791,
+      "legit_session_high": 0.23255813953488372,
+      "attack_row_medium_plus": 0.9987373737373737,
+      "attack_row_high": 0.8573232323232324
+    },
+    {
+      "variant": "S4 sustained >= 5 and (supervised or rule >= Medium) -> High",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9738372093023255,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 1.0,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.5555555555555556,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.9454545454545454,
+          "row_high": 0.4090909090909091,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.75
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 1.0,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        }
+      },
+      "normal_row_medium_plus": 0.025938974390671034,
+      "normal_row_high": 4.120567814244803e-05,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.4418604651162791,
+      "legit_session_high": 0.011627906976744186,
+      "attack_row_medium_plus": 0.9924242424242424,
+      "attack_row_high": 0.7424242424242424
+    },
+    {
+      "variant": "S3 sustained >= 10 flags in 15 min -> High",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.7994186046511628,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 1.0,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.0,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.9454545454545454,
+          "row_high": 0.21818181818181817,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 1.0,
+          "row_high": 0.484375,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.5
+        }
+      },
+      "normal_row_medium_plus": 0.02598018006881348,
+      "normal_row_high": 0.0026783690792591217,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.4418604651162791,
+      "legit_session_high": 0.11627906976744186,
+      "attack_row_medium_plus": 0.9924242424242424,
+      "attack_row_high": 0.6287878787878788
+    },
+    {
+      "variant": "S4 sustained >= 10 and (supervised or rule >= Medium) -> High",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.7994186046511628,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 1.0,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.0,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.9454545454545454,
+          "row_high": 0.08181818181818182,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.75
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 1.0,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        }
+      },
+      "normal_row_medium_plus": 0.025938974390671034,
+      "normal_row_high": 4.120567814244803e-05,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.4418604651162791,
+      "legit_session_high": 0.011627906976744186,
+      "attack_row_medium_plus": 0.9924242424242424,
+      "attack_row_high": 0.5707070707070707
+    },
+    {
+      "variant": "S5 threshold 1.0%: Medium at >= 2 flags, High at >= 3 with support",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9883720930232558,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 0.17142857142857143,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.7777777777777778,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 0.9859154929577465,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.9636363636363636,
+          "row_high": 0.4727272727272727,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.75
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 0.9705882352941176,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 0.9375,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        }
+      },
+      "normal_row_medium_plus": 0.04036096174052785,
+      "normal_row_high": 4.120567814244803e-05,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.36627906976744184,
+      "legit_session_high": 0.011627906976744186,
+      "attack_row_medium_plus": 0.9507575757575758,
+      "attack_row_high": 0.7777777777777778
+    },
+    {
+      "variant": "S5 threshold 1.0%: Medium at >= 3 flags, High at >= 5 with support",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9738372093023255,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 0.17142857142857143,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.5555555555555556,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 0.9859154929577465,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.9363636363636364,
+          "row_high": 0.4090909090909091,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.75
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 0.9705882352941176,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 0.875,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        }
+      },
+      "normal_row_medium_plus": 0.029997733687702165,
+      "normal_row_high": 4.120567814244803e-05,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.29069767441860467,
+      "legit_session_high": 0.011627906976744186,
+      "attack_row_medium_plus": 0.9419191919191919,
+      "attack_row_high": 0.7424242424242424
+    },
+    {
+      "variant": "S5 threshold 0.5%: Medium at >= 2 flags, High at >= 3 with support",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9883720930232558,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 0.17142857142857143,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.7777777777777778,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 0.9859154929577465,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.9090909090909091,
+          "row_high": 0.44545454545454544,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.75
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 0.9705882352941176,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 0.9375,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        }
+      },
+      "normal_row_medium_plus": 0.01761542740589653,
+      "normal_row_high": 4.120567814244803e-05,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.27325581395348836,
+      "legit_session_high": 0.011627906976744186,
+      "attack_row_medium_plus": 0.9431818181818182,
+      "attack_row_high": 0.773989898989899
+    },
+    {
+      "variant": "S5 threshold 0.5%: Medium at >= 3 flags, High at >= 5 with support",
+      "families": {
+        "brute_force": {
+          "rows": 9,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "brute_force_slow": {
+          "rows": 344,
+          "row_medium_plus": 1.0,
+          "row_high": 0.9738372093023255,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "credential_stuffing": {
+          "rows": 35,
+          "row_medium_plus": 0.17142857142857143,
+          "row_high": 0.08571428571428572,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_mild": {
+          "rows": 72,
+          "row_medium_plus": 1.0,
+          "row_high": 0.5555555555555556,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "ddos_severe": {
+          "rows": 50,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration": {
+          "rows": 71,
+          "row_medium_plus": 0.9859154929577465,
+          "row_high": 0.9859154929577465,
+          "campaigns": 2,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "exfiltration_slow": {
+          "rows": 3,
+          "row_medium_plus": 1.0,
+          "row_high": 1.0,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "insider_offhours": {
+          "rows": 110,
+          "row_medium_plus": 0.8727272727272727,
+          "row_high": 0.35454545454545455,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.75
+        },
+        "ransomware": {
+          "rows": 34,
+          "row_medium_plus": 0.9705882352941176,
+          "row_high": 0.9705882352941176,
+          "campaigns": 1,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 1.0
+        },
+        "recon": {
+          "rows": 64,
+          "row_medium_plus": 0.875,
+          "row_high": 0.0,
+          "campaigns": 4,
+          "campaign_medium_plus": 1.0,
+          "campaign_high": 0.0
+        }
+      },
+      "normal_row_medium_plus": 0.011970249500381152,
+      "normal_row_high": 4.120567814244803e-05,
+      "legit_sessions": 172,
+      "legit_session_medium_plus": 0.22674418604651161,
+      "legit_session_high": 0.011627906976744186,
+      "attack_row_medium_plus": 0.9330808080808081,
+      "attack_row_high": 0.7348484848484849
+    }
+  ]
+}

@@ -22,3 +22,29 @@ def test_maps_openemr_audit_rows_to_sentinel_raw_records():
     assert req["raw"]["requests"] == 1 and req["raw"]["distinct_endpoints"] == 1
     assert map_row(_row(5, "patient-record-select", patient_id=42), last_ip, roles, endpoints) is None   # per-SQL rows skipped
     assert map_row(_row(6, "http-request-select", user=""), last_ip, roles, endpoints) is None           # anonymous page loads
+
+
+def test_cpu_is_carried_into_the_record():
+    rec = map_row(_row(1, "view", patient_id=3), {}, {}, {}, cpu=0.42)
+    assert rec["raw"]["cpu_usage"] == 0.42
+
+
+def test_forwarded_address_is_used_only_when_trusted(monkeypatch):
+    import openemr_adapter as oa
+    text = "success: 172.18.0.1 (10.20.1.11)"
+    monkeypatch.setattr(oa, "TRUST_FORWARDED", False)
+    last_ip = {}
+    assert oa.map_row(_row(1, "login", comment=text), last_ip, {}, {})["source_ip"] == "172.18.0.1"   # a forged header changes nothing
+    monkeypatch.setattr(oa, "TRUST_FORWARDED", True)
+    last_ip = {}
+    assert oa.map_row(_row(2, "login", comment=text), last_ip, {}, {})["source_ip"] == "10.20.1.11"    # behind your own proxy
+
+
+def test_forwarded_address_must_be_a_real_ip(monkeypatch):
+    import openemr_adapter as oa
+    monkeypatch.setattr(oa, "TRUST_FORWARDED", True)
+    last_ip, roles, endpoints = {}, {}, {}
+    oa.map_row(_row(1, "login", user="u1", comment="success: 172.18.0.1 (1.2.3.4.5.6)"), last_ip, roles, endpoints)
+    assert last_ip["u1"] == "172.18.0.1"                   # not an address: ignored, the first address counts
+    oa.map_row(_row(2, "login", user="u1", comment="success: 172.18.0.1 (10.20.30.40)"), last_ip, roles, endpoints)
+    assert last_ip["u1"] == "10.20.30.40"

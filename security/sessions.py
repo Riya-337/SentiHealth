@@ -75,6 +75,13 @@ class SessionStore:
             self._conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_hash(token),))
             self._conn.commit()
 
+    def delete_user(self, username: str) -> int:
+        """Revoke every session of a user (account rejected, password reset, MFA re-enrolled)."""
+        with self._lock:
+            n = self._conn.execute("DELETE FROM sessions WHERE username = ?", (username,)).rowcount
+            self._conn.commit()
+        return int(n)
+
     def purge_expired(self) -> int:
         now = time.time()
         with self._lock:

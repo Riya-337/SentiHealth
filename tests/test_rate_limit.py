@@ -22,6 +22,15 @@ def client(tmp_path, monkeypatch):
     # A lockout written to the real logs/locked_accounts.json would lock 127.0.0.1 for every later run.
     # test_hardening reloads the dashboard module, so patch the module this file's `app` came from.
     monkeypatch.setattr(_dashboard, "LOCKED_ACCOUNTS", str(tmp_path / "locked_accounts.json"))
+    # Deliberate change (2026-12-02): these tests used to write failed attempts, sessions and the user database into
+    # the real data/ folder (and could lock out a running dashboard for 15 minutes). Everything now lives in tmp_path.
+    import _paths
+    import sessions as _sessions_mod
+    monkeypatch.setattr(_paths, "APP_DB", str(tmp_path / "app.db"))
+    monkeypatch.setattr(_paths, "USERS_FILE", str(tmp_path / "users.json"))
+    monkeypatch.setattr(_paths, "TAMPER_ALERTS", str(tmp_path / "tamper_alerts.log"))
+    monkeypatch.setattr(_dashboard, "_session_store", _sessions_mod.SessionStore(str(tmp_path / "app.db")))
+    monkeypatch.setattr(_dashboard, "USERS_HMAC_FILE", str(tmp_path / ".users.json.hmac"), raising=False)
     _dashboard._rl_buckets.clear()
     app.config["TESTING"] = True
     with app.test_client() as client:

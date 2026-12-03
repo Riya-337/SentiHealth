@@ -75,3 +75,15 @@ models/registry.json
 
 # Public datasets (downloaded by scripts/fetch_datasets.sh; licences on their own pages)
 data/external/
+
+# Model signing key and the keystore for erasure: per-install secrets
+config/.model_key
+config/shred_keystore.json
+models/model_manifest.json
+models/model_manifest.sig
+models/deception_gate.json
+data/users.db
+data/users.json.migrated
+data/.setup_token
+data/external/cert/r4.2/session_events.pkl.sig
+deploy/openemr/.staff_passwords.json

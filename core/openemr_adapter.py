@@ -22,7 +22,10 @@ from __future__ import annotations
 
 import base64
 import json
+import ipaddress
 import os
+import re
+import subprocess
 import sys
 import time
 import uuid
@@ -36,6 +39,43 @@ from event_signing import sign_event  # noqa: E402
 
 STATE_FILE = os.path.join(LOGS_DIR, "openemr_adapter_state.json")
 POLL_SEC = 2.0
+CONTAINER = os.environ.get("OPENEMR_CONTAINER", "openemr-openemr-1")
+# OpenEMR logs a client behind a proxy as "172.18.0.1 (10.20.30.40)". The address in brackets comes from the
+# X-Forwarded-For header, which a client can forge unless a trusted proxy sets it, so it is used only when
+# OPENEMR_TRUST_FORWARDED=1 (a deployment where OpenEMR sits behind your own proxy). Otherwise the first address
+# counts: a forged header cannot make an attacker look like a new, clean entity.
+TRUST_FORWARDED = os.environ.get("OPENEMR_TRUST_FORWARDED", "0") == "1"
+_FORWARDED = re.compile(r"\(([0-9a-fA-F:.]+)\)")
+
+
+def _valid_ip(text: str) -> bool:
+    try:
+        ipaddress.ip_address(text)
+        return True
+    except ValueError:
+        return False
+
+
+def container_cpu(name: str = CONTAINER, _cache: dict = {}) -> float:
+    """CPU load of the EHR's web container as a fraction of the host (0 to 1), cached for 5 s.
+    OpenEMR's audit log has no CPU figure, but the models use one (a real signal for bulk exports and floods);
+    a constant 0 would look abnormal to them. Without Docker the neutral fallback is 0.3, about the normal
+    level in the training data, which makes the feature uninformative instead of misleading."""
+    now = time.time()
+    if now - _cache.get("t", 0) < _cache.get("ttl", 5):
+        return _cache["v"]
+    try:
+        out = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.CPUPerc}}", name], capture_output=True, text=True, timeout=5)
+        pct = float(out.stdout.strip().rstrip("%"))
+        if "ncpu" not in _cache:
+            n = subprocess.run(["docker", "info", "--format", "{{.NCPU}}"], capture_output=True, text=True, timeout=5).stdout.strip()
+            _cache["ncpu"] = max(1, int(n or 1))
+        value = max(0.0, min(1.0, pct / 100.0 / _cache["ncpu"]))
+        ttl = 5
+    except (OSError, ValueError, subprocess.SubprocessError):
+        value, ttl = 0.3, 60          # Docker missing or slow: use the neutral value and do not retry (and block) every poll
+    _cache.update(t=now, v=value, ttl=ttl)
+    return value
 
 
 def _comment(row: dict) -> str:
@@ -45,9 +85,9 @@ def _comment(row: dict) -> str:
         return ""
 
 
-def map_row(row: dict, last_ip: dict, roles: dict, endpoints: dict) -> dict | None:
+def map_row(row: dict, last_ip: dict, roles: dict, endpoints: dict, cpu: float = 0.0) -> dict | None:
     """One OpenEMR `log` row -> a signed-event dict for logs/events.jsonl, or None to skip it.
-    `last_ip`, `endpoints`: per-user state kept by the caller (updated in place)."""
+    `last_ip`, `endpoints`: per-user state kept by the caller (updated in place). `cpu`: the EHR host's load at that moment."""
     event, user = row.get("event") or "", row.get("user") or ""
     if not user:
         return None
@@ -55,6 +95,9 @@ def map_row(row: dict, last_ip: dict, roles: dict, endpoints: dict) -> dict | No
     if event == "login":
         text = _comment(row)                       # "success: 172.18.0.1" / "failure: 172.18.0.1. user password incorrect"
         ip = text.split(":", 1)[1].strip().split(" ")[0].rstrip(".") if ":" in text else ""
+        fwd = _FORWARDED.search(text)
+        if TRUST_FORWARDED and fwd and _valid_ip(fwd.group(1)):
+            ip = fwd.group(1)
         if ip:
             last_ip[user] = ip
         rec["logins"] = 1
@@ -70,7 +113,7 @@ def map_row(row: dict, last_ip: dict, roles: dict, endpoints: dict) -> dict | No
     ts = row["date"].isoformat() + "+00:00" if hasattr(row["date"], "isoformat") else str(row["date"])
     role = roles.get(user, "unknown")
     raw = {"ts": ts, "user_id": user, "role": role, "ip": ip, "export_kb": 0.0, "internal_hosts": 1,
-           "distinct_endpoints": len(endpoints.get(user, ())), "cpu_usage": 0.0, "mem_spike": 0, **rec}
+           "distinct_endpoints": len(endpoints.get(user, ())), "cpu_usage": round(float(cpu), 3), "mem_spike": 0, **rec}
     return {"event_id": f"openemr-{row['id']}", "timestamp": ts, "endpoint": "openemr:" + event, "user_id": user,
             "ip_address": ip, "source_ip": ip, "session_id": f"{user}@{ip}",
             "features": {"attack_type": "normal", "asset_type": "ehr", "user_id": user, "role": role}, "raw": raw}
@@ -112,7 +155,8 @@ def main() -> None:
                         (state["last_id"],))
             rows = cur.fetchall()
         if rows:
-            lines = [sign_event(e) for e in (map_row(r, state["last_ip"], roles, endpoints) for r in rows) if e]
+            cpu = container_cpu()
+            lines = [sign_event(e) for e in (map_row(r, state["last_ip"], roles, endpoints, cpu) for r in rows) if e]
             if lines:
                 with open(EVENTS_LOG, "a") as f:
                     f.write("".join(line + "\n" for line in lines))

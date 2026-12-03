@@ -636,6 +636,8 @@ def run_live_sentinel():
                     "top_features": result.get('top_features', []),
                     "feature_values": result.get('feature_values', {}),
                     "model_disagreement": round(float(result.get('confidence_interval', 0.0)), 4),
+                    # Isolation-Forest score: tie-breaker of the conformal deception gate (ml/safe_deception.py)
+                    "anomaly_score": result.get('anomaly_score'),
                 }
                 flog.write(json.dumps(log_entry) + "\n")
 
@@ -649,6 +651,7 @@ def run_live_sentinel():
                             session_id=ip,
                             tier=result['tier'],
                             raw_score=result['raw_score'],
+                            anomaly_score=result.get('anomaly_score'),
                         )
                         mirage_mode = _verdict.mode
                     record_flagged_session(

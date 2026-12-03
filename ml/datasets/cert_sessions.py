@@ -41,6 +41,7 @@ for p in (_HERE, _ML, os.path.join(_ML, "experiments"), _ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 import cert_r42 as base  # noqa: E402
+from model_integrity import read_signed_pickle, write_signed_pickle  # noqa: E402
 from deception_guarantee import baselines, excess, excess_users, fast_eval, session_summary  # noqa: E402
 from safe_deception import SESSION_GAP_MIN, DeceptionGate, clopper_pearson  # noqa: E402
 
@@ -76,8 +77,9 @@ def load_events() -> pd.DataFrame:
 
 
 def build_session_table() -> pd.DataFrame:
-    if os.path.exists(CACHE):
-        return pd.read_pickle(CACHE)
+    cached = read_signed_pickle(CACHE)   # None when missing, unsigned or changed: rebuilt below
+    if cached is not None:
+        return cached
     t0 = time.time()
     E = load_events()
     print(f"[{time.time() - t0:.0f}s] {len(E):,} events, {int(E.mal.sum()):,} malicious", flush=True)
@@ -109,7 +111,7 @@ def build_session_table() -> pd.DataFrame:
                  ("s_is_email", "base_email_n"), ("s_ext", "base_email_ext"), ("s_after", "base_logon_after")):
         E[f"r_{s[2:]}"] = (E[s] / (E[b].fillna(0) + 1.0)).astype(np.float32)
     E = E.drop(columns=["pc", "kind", "day"])
-    E.to_pickle(CACHE)
+    write_signed_pickle(E, CACHE)
     print(f"[{time.time() - t0:.0f}s] {E.sess.nunique():,} sessions ({int(E.groupby('sess').sess_mal.first().sum())} malicious) -> {CACHE}", flush=True)
     return E
 

@@ -50,6 +50,32 @@ import pandas as pd
 
 SESSION_GAP_MIN = 30
 MIN_GROUP_SIZE_FACTOR = 1.0   # a group needs >= ceil(1/alpha) - 1 sessions for a finite tau
+TIEBREAK_WEIGHT = 0.01        # weight of the anomaly rank in tiebreak_score (smaller than the 0.02 gap between tier bands)
+
+
+def tiebreak_score(score, anomaly, weight: float = TIEBREAK_WEIGHT):
+    """Continuous gate score: score + weight * anomaly, anomaly in [0, 1] (e.g. the rank of an Isolation-Forest
+    score among legitimate validation events, fixed BEFORE calibration). Breaks the ties of a coarse score
+    (tier band, or P(Medium)+P(High) that is exactly 0 for most legitimate sessions) by how unusual the event is.
+    The conformal guarantee holds for any score that is a fixed function of the event, so adding a fixed
+    function of it keeps the bound; with weight < the gap between tier bands (0.02 in ml/scoring_matrix.py)
+    the order of tiers never changes. Works on scalars and arrays."""
+    return np.asarray(score, dtype=float) + float(weight) * np.clip(np.asarray(anomaly, dtype=float), 0.0, 1.0)
+
+
+def anomaly_unit(iso_score, thresholds: dict):
+    """Isolation-Forest score -> [0, 1], monotone, built only from the fixed false-alarm thresholds that
+    ml/train.py stores in models/iforest.pkl (thresholds fpr_10pct / fpr_5pct / fpr_1pct / fpr_0p5pct are the
+    90 / 95 / 99 / 99.5 % quantiles of the score on validation-period normal events). Piecewise-linear through
+    (0, 0), those four points and (1, 1), so it approximates the rank of the event among normal events and is
+    strictly increasing. Fixed before calibration, hence a legitimate input to tiebreak_score."""
+    xp = [0.0, thresholds["fpr_10pct"], thresholds["fpr_5pct"], thresholds["fpr_1pct"], thresholds["fpr_0p5pct"], 1.0]
+    return np.interp(np.asarray(iso_score, dtype=float), xp, [0.0, 0.90, 0.95, 0.99, 0.995, 1.0])
+
+
+def min_group_sessions(alpha: float) -> int:
+    """Calibration sessions a group needs before its own threshold is used: ceil(1/alpha)."""
+    return math.ceil(1.0 / alpha)
 
 
 def conformal_threshold(cal_scores: np.ndarray, alpha: float) -> float:
@@ -185,9 +211,26 @@ class DeceptionGate:
     # Groups that contain no clinical staff (e.g. unauthenticated / external sessions). No clinician
     # can be in them, so they use the pooled thresholds instead of being disabled.
     nonclinical_groups: tuple = ("unauthenticated",)
+    # True: a group with fewer than ceil(1/alpha) calibration sessions uses the pooled threshold (all groups) at
+    # that level instead of +inf. The pooled threshold bounds the MARGINAL rate only; see fit().
+    pooled_fallback: bool = False
+    # None: the gate scores events with the raw score it was fitted on. {"weight": w, "thresholds": {...}}: events are
+    # scored with tiebreak_score(raw, anomaly_unit(iso_score, thresholds), w); calibration must have used the same function.
+    tiebreak: dict | None = None
 
     # ------------------------------------------------------------------ fitting
-    def fit(self, cal_max: np.ndarray, cal_groups: np.ndarray | None = None) -> "DeceptionGate":
+    def fit(self, cal_max: np.ndarray, cal_groups: np.ndarray | None = None, pooled_fallback: bool | None = None) -> "DeceptionGate":
+        """Fit the shared threshold and, with cal_groups, one threshold per group (Mondrian).
+
+        A group with too few sessions for alpha gets tau = +inf (gate off for it) by default. With
+        pooled_fallback=True (or self.pooled_fallback) a group with fewer than ceil(1/alpha) sessions at a level
+        uses the shared threshold of that level instead, so a small role is not left without any gate. Honest
+        statement of what that guarantees: the shared threshold bounds P(legitimate session ever deceived) <= alpha
+        over the pooled population (marginal), NOT inside the small group; if that group's sessions score higher than
+        the pool's, its own rate can exceed alpha (evaluation/GATE_SCORE_FIX.md measures it). Groups with enough
+        sessions keep their own threshold and the group-conditional bound."""
+        if pooled_fallback is not None:
+            self.pooled_fallback = bool(pooled_fallback)
         cal_max = np.asarray(cal_max, dtype=float)
         self.n_cal = len(cal_max)
         self.tau_noise = conformal_threshold(cal_max, self.alpha_noise)
@@ -198,9 +241,33 @@ class DeceptionGate:
             for grp in np.unique(g):
                 m = cal_max[g == grp]
                 tn = conformal_threshold(m, self.alpha_noise)
-                tf = max(conformal_threshold(m, self.alpha_full), tn)
-                self.group_tau[str(grp)] = {"noise": tn, "full": tf, "n": int(len(m))}
+                tf = conformal_threshold(m, self.alpha_full)
+                own_n, own_f = True, True
+                if self.pooled_fallback:
+                    if len(m) < min_group_sessions(self.alpha_noise):
+                        tn, own_n = self.tau_noise, False
+                    if len(m) < min_group_sessions(self.alpha_full):
+                        tf, own_f = self.tau_full, False
+                tf = max(tf, tn)
+                self.group_tau[str(grp)] = {"noise": tn, "full": tf, "n": int(len(m)), "own_noise": own_n, "own_full": own_f}
         return self
+
+    def event_score(self, raw_score: float, anomaly_score: float | None = None) -> float:
+        """The score the thresholds apply to. Without a tie-break config it is raw_score. With one, an event that
+        carries no anomaly score is scored as anomaly 0, i.e. never above its tie-broken value: the gate errs towards
+        not deceiving (fail-safe)."""
+        if not self.tiebreak:
+            return float(raw_score)
+        a = 0.0 if anomaly_score is None else float(anomaly_unit(anomaly_score, self.tiebreak["thresholds"]))
+        return float(tiebreak_score(raw_score, a, self.tiebreak.get("weight", TIEBREAK_WEIGHT)))
+
+    def fallback_groups(self) -> list[str]:
+        """Groups whose noise-level threshold is the pooled one (only the marginal bound applies to them)."""
+        return sorted(k for k, v in self.group_tau.items() if not v.get("own_noise", True) and k not in self.nonclinical_groups)
+
+    def groups_off(self) -> list[str]:
+        """Groups with no finite noise-level threshold (the gate never deceives them)."""
+        return sorted(k for k, v in self.group_tau.items() if not np.isfinite(v["noise"]) and k not in self.nonclinical_groups)
 
     # ------------------------------------------------------------------ decisions
     def thresholds(self, group: str | None = None) -> tuple[float, float]:
@@ -243,7 +310,10 @@ class DeceptionGate:
             return None if not np.isfinite(x) else float(x)
         return json.dumps({"alpha_noise": self.alpha_noise, "alpha_full": self.alpha_full,
                            "tau_noise": f(self.tau_noise), "tau_full": f(self.tau_full), "n_cal": self.n_cal,
-                           "group_tau": {k: {"noise": f(v["noise"]), "full": f(v["full"]), "n": v["n"]} for k, v in self.group_tau.items()}},
+                           "pooled_fallback": self.pooled_fallback, "tiebreak": self.tiebreak,
+                           "group_tau": {k: {"noise": f(v["noise"]), "full": f(v["full"]), "n": v["n"],
+                                             "own_noise": v.get("own_noise", True), "own_full": v.get("own_full", True)}
+                                         for k, v in self.group_tau.items()}},
                           indent=2)
 
     @classmethod
@@ -252,8 +322,10 @@ class DeceptionGate:
         inf = float("inf")
         g = cls(alpha_noise=d["alpha_noise"], alpha_full=d["alpha_full"],
                 tau_noise=inf if d["tau_noise"] is None else d["tau_noise"],
-                tau_full=inf if d["tau_full"] is None else d["tau_full"], n_cal=d.get("n_cal", 0))
-        g.group_tau = {k: {"noise": inf if v["noise"] is None else v["noise"], "full": inf if v["full"] is None else v["full"], "n": v["n"]}
+                tau_full=inf if d["tau_full"] is None else d["tau_full"], n_cal=d.get("n_cal", 0),
+                pooled_fallback=bool(d.get("pooled_fallback", False)), tiebreak=d.get("tiebreak"))
+        g.group_tau = {k: {"noise": inf if v["noise"] is None else v["noise"], "full": inf if v["full"] is None else v["full"], "n": v["n"],
+                           "own_noise": v.get("own_noise", True), "own_full": v.get("own_full", True)}
                        for k, v in d.get("group_tau", {}).items()}
         return g
 

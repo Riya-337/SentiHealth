@@ -1,0 +1,21 @@
+{
+  "openemr_versions": [
+    {"id": 1, "label": "Original models", "file": "OPENEMR_before_retrain.md", "staff_flagged_pct": 100.0, "staff_high_pct": 1.2, "attacks_medium_plus": 10, "attacks_high": 10, "note": "Trained on a simulator where staff log in once a day, so every recent login looked unusual: all staff events were Medium or High."},
+    {"id": 2, "label": "Realistic simulator, retrained", "file": "OPENEMR_retrained_with_tier_bug.md", "staff_flagged_pct": 100.0, "staff_high_pct": 0.0, "attacks_medium_plus": 10, "attacks_high": 4, "note": "Staff no longer reach High, but a scoring bug raised a tier for every event with a user context."},
+    {"id": 3, "label": "Scoring bug fixed", "file": "OPENEMR_retrained_bug_fixed.md", "staff_flagged_pct": 0.0, "staff_high_pct": 0.0, "attacks_medium_plus": 10, "attacks_high": 1, "note": "No false alarms, but only the brute force reaches High."},
+    {"id": 4, "label": "Plus range guard", "file": "OPENEMR_with_range_guard.md", "staff_flagged_pct": 0.0, "staff_high_pct": 0.0, "attacks_medium_plus": 10, "attacks_high": 3, "note": "Volume far above normal goes straight to High: the two fast stolen logins now reach High."},
+    {"id": 5, "label": "Plus sustained unsupervised flags (current)", "file": "OPENEMR.md", "staff_flagged_pct": 0.0, "staff_high_pct": 0.0, "attacks_medium_plus": 10, "attacks_high": 9, "note": "Credential stuffing now reaches High in about 80 s. The slow stolen login stays at Medium."}
+  ],
+  "openemr_caveat": "One recorded 80-minute run: 12 scripted staff, 242 steady-state staff events, 10 attack identities, 80 invented patients. Not hospital data. Settings were chosen on the simulator, not on this traffic.",
+  "studies": [
+    {"id": "openemr", "title": "OpenEMR end to end", "file": "OPENEMR.md", "headline": "Real OpenEMR 7.0.3 audit log scored by the live code path: 0 of 12 staff flagged, 9 of 10 attack identities reach High."},
+    {"id": "baselines", "title": "Baselines and ablations", "file": "BASELINES.md", "headline": "XGBoost is not significantly better than Isolation Forest or Mahalanobis on AUROC; it wins at a strict 0.1 % false-alarm rate (91 % recall against 80-86 %). The unsupervised detectors catch the unseen attack family 100 % of the time, XGBoost 76 %."},
+    {"id": "blackbox", "title": "Black-box attacker", "file": "BLACKBOX_ATTACKER.md", "headline": "With 200-2000 queries and only an alarm/no-alarm answer, an attacker keeps about 13-30 % of the loud attack's yield undetected and is still alarmed in 37-73 % of re-runs. A lower bound: the attacker is weak."},
+    {"id": "model", "title": "Random Forest vs XGBoost", "file": "RF_VS_XGB.md", "headline": "No reliable difference over 7-8 seeds and no leakage; the Random Forest is deployed as a fixed choice."},
+    {"id": "unsup", "title": "Unsupervised layer", "file": "UNSUPERVISED_LAYER.md", "headline": "Requiring sustained Isolation-Forest flags halves false Medium alerts in simulation (44 % to about 23 % of legitimate sessions) and raises attack rows at High from 23 % to 74 %."},
+    {"id": "gate_scaling", "title": "Deception gate vs population size", "file": "GATE_SCALING.md", "headline": "The per-role bound holds from about 99 legitimate sessions per role; with fewer the gate switches itself off for that role."},
+    {"id": "gate_recal", "title": "Gate recalibration", "file": "GATE_RECALIBRATION.md", "headline": "The excess over alpha is a weekday/weekend mix effect, not drift; role x day-type groups plus a 0.7 margin close it in simulation."},
+    {"id": "gate_score", "title": "Gate score fix", "file": "GATE_SCORE_FIX.md", "headline": "A tie-broken score lets the gate spend its full alpha and the full-decoy level fire; roles with too few sessions use a pooled threshold."},
+    {"id": "cert", "title": "CERT r4.2 sessions", "file": "CERT_SESSIONS.md", "headline": "Public insider-threat benchmark: 1.01 % of legitimate sessions deceived at alpha 1 %, no role above alpha."}
+  ]
+}

@@ -12,12 +12,12 @@ services:
     build: { context: ., dockerfile: deploy/Dockerfile.python }
     command: >
       gunicorn --chdir api --bind 0.0.0.0:5001 --worker-class gthread --workers 1 --threads 16 --timeout 0
-      --access-logfile - dashboard:app
+      --access-logfile - wsgi:app
     environment:
       SENTIHEALTH_ALLOWED_ORIGINS: ${SENTIHEALTH_ALLOWED_ORIGINS:-http://localhost:4173,http://localhost:8000}
       SENTIHEALTH_DRY_RUN: ${SENTIHEALTH_DRY_RUN:-1}
     volumes: [ "./data:/app/data", "./logs:/app/logs", "./config:/app/config", "./models:/app/models", "./evaluation:/app/evaluation" ]
-    ports: [ "5001:5001" ]
+    ports: [ "127.0.0.1:5001:5001" ]
     healthcheck: { test: ["CMD", "curl", "-fsS", "http://localhost:5001/healthz"], interval: 30s, timeout: 5s, retries: 3 }
 
   sentinel:

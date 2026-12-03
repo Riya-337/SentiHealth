@@ -169,9 +169,12 @@ function ShieldLogo({ className = "h-12 w-12" }: { className?: string }) {
 const SESSION_KNOWN_IP_KEY = "sentihealth.knownIP";
 
 /** The page itself is only encrypted when served over HTTPS (or opened on localhost). */
-function pageIsEncrypted(): boolean {
-  if (typeof window === "undefined") return false;
-  return window.location.protocol === "https:" || window.location.hostname === "localhost";
+/** How the page was opened. Read only in the browser (after hydration), so the server's HTML and the first client render agree. */
+type Connection = "checking" | "tls" | "local" | "http";
+function readConnection(): Connection {
+  if (window.location.protocol === "https:") return "tls";
+  const host = window.location.hostname;
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" ? "local" : "http";
 }
 
 type Stage = "login" | "otp" | "granted" | "suspended";function LoginPage() {
@@ -184,6 +187,8 @@ type Stage = "login" | "otp" | "granted" | "suspended";function LoginPage() {
   const [failedCount, setFailedCount] = useState(0);
   const [lockUntil, setLockUntil] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [connection, setConnection] = useState<Connection>("checking");
+  useEffect(() => setConnection(readConnection()), []);
   const [logs, setLogs] = useState<LogEntry[]>(initialLogs);
   const logEndRef = useRef<HTMLDivElement>(null);
 
@@ -462,7 +467,7 @@ type Stage = "login" | "otp" | "granted" | "suspended";function LoginPage() {
               </form>
 
               {(() => {
-                const secure = pageIsEncrypted();
+                const secure = connection === "tls" || connection === "local";
                 // Full class names so Tailwind can find them.
                 const dot = secure ? "bg-success" : "bg-warn";
                 const text = secure ? "text-success" : "text-warn";
@@ -481,7 +486,13 @@ type Stage = "login" | "otp" | "granted" | "suspended";function LoginPage() {
                           CONNECTION
                         </p>
                         <p className={`text-[11px] font-semibold tracking-[0.18em] ${text}`}>
-                          {secure ? "TLS ENCRYPTED (HTTPS)" : "NOT ENCRYPTED (HTTP) — LOCAL TESTING ONLY"}
+                          {connection === "tls"
+                            ? "TLS ENCRYPTED (HTTPS)"
+                            : connection === "local"
+                              ? "THIS COMPUTER ONLY (HTTP)"
+                              : connection === "checking"
+                                ? "CHECKING CONNECTION…"
+                                : "NOT ENCRYPTED (HTTP) — LOCAL TESTING ONLY"}
                         </p>
                       </div>
                     </div>
@@ -653,7 +664,7 @@ function EmergencyOtpCard({
 
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (verifying || code.length !== 6) return;
+    if (verifying || !(code.length === 6 || code.length === 8)) return;
     setVerifying(true);
     setError(null);
 
@@ -722,7 +733,7 @@ function EmergencyOtpCard({
           value={code}
           onChange={(v) => {
             setError(null);
-            setCode(v.replace(/\D/g, "").slice(0, 6));
+            setCode(v.replace(/\D/g, "").slice(0, 8));   // 6-digit authenticator code or 8-digit backup code
           }}
           placeholder="6-digit code"
           inputMode="numeric"
@@ -742,9 +753,9 @@ function EmergencyOtpCard({
 
         <motion.button
           type="submit"
-          whileHover={code.length === 6 && !verifying ? { y: -2 } : undefined}
-          whileTap={code.length === 6 && !verifying ? { y: 0 } : undefined}
-          disabled={code.length !== 6 || verifying}
+          whileHover={(code.length === 6 || code.length === 8) && !verifying ? { y: -2 } : undefined}
+          whileTap={(code.length === 6 || code.length === 8) && !verifying ? { y: 0 } : undefined}
+          disabled={!(code.length === 6 || code.length === 8) || verifying}
           className="btn-shimmer group relative flex h-14 w-full items-center justify-center gap-2 rounded-xl bg-gradient-sentinel text-[13px] font-semibold uppercase tracking-[0.22em] text-white transition-shadow duration-300 hover:shadow-glow disabled:cursor-not-allowed disabled:opacity-60"
         >
           {verifying ? (
@@ -761,7 +772,7 @@ function EmergencyOtpCard({
       <div className="mt-6 space-y-2 text-center">
         <p className="text-[12.5px] text-foreground/80">
           {isAdmin
-            ? "Check logs/logs_dashboard.txt for the dynamic OTP — no external service required."
+            ? "Use your authenticator app. If you lost your phone, enter one of your 8-digit backup codes (each works once)."
             : "Use the code assigned to you when your account was approved."}
         </p>
         <p className="text-[11.5px] text-muted-foreground">
