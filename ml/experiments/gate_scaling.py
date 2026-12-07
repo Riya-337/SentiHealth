@@ -26,7 +26,7 @@ and stored as float32, and only post-training rows are scored.
 
     .venv/bin/python ml/experiments/gate_scaling.py run --sizes 120 300 --seeds 6      # simulate + measure, cached per cell
     .venv/bin/python ml/experiments/gate_scaling.py report                             # aggregate -> evaluation/GATE_SCALING.md, gate_scaling.json
-Cells are written to --work (default /private/tmp/claude-501/gate), never to data/ or models/.
+Cells are written to --work (default <system temp dir>/sentihealth/gate), never to data/ or models/.
 """
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ import gc
 import json
 import os
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 
@@ -59,7 +60,7 @@ SIZES = [120, 300, 600, 1200]
 STAFF_ROLES = ["nurse", "doctor", "admin", "billing", "it_staff"]
 DAYS = 14
 TRAIN_CAP = 300_000                 # rows used to fit each detector (same cap at every size)
-WORK = "/private/tmp/claude-501/gate"
+WORK = os.path.join(tempfile.gettempdir(), "sentihealth", "gate")
 OUT_DIR = os.path.join(_ROOT, "evaluation")
 N_CAL_BUCKETS = [(0, 19), (20, 49), (50, 98), (99, 149), (150, 249), (250, 499), (500, 10**9)]
 

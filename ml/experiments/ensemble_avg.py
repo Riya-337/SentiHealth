@@ -11,7 +11,7 @@ isotonic calibration (no clean data left on a 15 % validation period), so it is 
 
     python ml/experiments/ensemble_avg.py run --seeds 0 1 2 3 4 5 6 7
     python ml/experiments/ensemble_avg.py aggregate        # writes evaluation/MODEL_CHOICE.json (numbers only)
-Scratch: /private/tmp/claude-501/rfxgb/ens_seed*.json. Synthetic data only.
+Scratch: <system temp dir>/sentihealth/rfxgb/ens_seed*.json. Synthetic data only.
 """
 from __future__ import annotations
 

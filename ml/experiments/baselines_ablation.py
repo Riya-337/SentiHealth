@@ -35,6 +35,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 
@@ -567,7 +568,7 @@ def main() -> None:
     ap.add_argument("--users", type=int, default=120)
     ap.add_argument("--n-jobs", type=int, default=4)
     ap.add_argument("--no-ablation", action="store_true")
-    ap.add_argument("--tmp", default="/private/tmp/claude-501/baselines")
+    ap.add_argument("--tmp", default=os.path.join(tempfile.gettempdir(), "sentihealth", "baselines"))
     args = ap.parse_args()
     os.makedirs(args.tmp, exist_ok=True)
     t0 = time.time()

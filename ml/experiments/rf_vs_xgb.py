@@ -28,6 +28,7 @@ import json
 import os
 import pickle
 import sys
+import tempfile
 import time
 import warnings
 
@@ -55,7 +56,7 @@ from train import cost_matrix, temporal_split  # noqa: E402
 from evaluate import cost_policy, ece  # noqa: E402
 
 warnings.filterwarnings("ignore")
-SCRATCH = "/private/tmp/claude-501/rfxgb"
+SCRATCH = os.path.join(tempfile.gettempdir(), "sentihealth", "rfxgb")
 EVAL_DIR = os.path.join(_ROOT, "evaluation")
 HOLDOUT = "credential_stuffing"
 TIERS = ["Low", "Medium", "High"]

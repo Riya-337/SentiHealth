@@ -50,6 +50,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -63,7 +64,7 @@ for p in (_HERE, _ML, _ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-SCRATCH = "/private/tmp/claude-501/blackbox"
+SCRATCH = os.path.join(tempfile.gettempdir(), "sentihealth", "blackbox")
 OUT_DIR = os.path.join(_ROOT, "evaluation")
 ROLES = ["nurse", "doctor", "admin", "billing", "it_staff"]
 SESSION_MIN = 60          # one probe session

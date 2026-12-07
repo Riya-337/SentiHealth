@@ -7,7 +7,7 @@
     "users": 120,
     "n_jobs": 4,
     "no_ablation": false,
-    "tmp": "/private/tmp/claude-501/baselines"
+    "tmp": "<system temp dir>/sentihealth/baselines"
   },
   "groups": {
     "login_failure": [

@@ -34,6 +34,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 import time
 
 import numpy as np
@@ -48,7 +49,7 @@ import gate_scaling as gs  # noqa: E402
 from features import FEATURE_NAMES  # noqa: E402
 from safe_deception import DeceptionGate, anomaly_unit, tiebreak_score  # noqa: E402
 
-WORK = "/private/tmp/claude-501/gatefix"
+WORK = os.path.join(tempfile.gettempdir(), "sentihealth", "gatefix")
 DAYS = 14
 LM, MH = 0.45, 0.75                                  # config/thresholds.json
 COST = np.array([[0, 1, 1], [3, 0, 2], [10, 4, 0]], float)      # models/decision_policy.json (snapshot)

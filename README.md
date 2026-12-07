@@ -12,6 +12,19 @@ Its research contribution is **safety-bounded deception**. Serving fake patient 
 
 > Built by [Riya Aggarwal](https://github.com/Riya-337), RV College of Engineering, Bengaluru · Unisys Innovation Program 2026: Top 50 nationally.
 
+## At a glance
+
+| | |
+|---|---|
+| **Problem** | Decoy records stop attackers, but a decoy shown to a clinician can harm a patient. How often may that happen? |
+| **Idea** | A per-role conformal gate: deceive a session only when its risk exceeds a threshold calibrated on that role's legitimate sessions, with a proven bound α on legitimate sessions deceived. |
+| **Public benchmark** | CERT r4.2, 1.44 M sessions, 5 seeds, α = 1 %: **0 of 145 roles** significantly above α with the per-role gate, versus 5 / 145 with one shared threshold (worst role 13.4 %). |
+| **Real EHR test** | OpenEMR 7.0.3, 80-minute scripted run (27,602 audit-log rows): **0 of 12 staff flagged**, 10 of 10 attack identities flagged, 9 at High. |
+| **Honest negatives** | Identifier leakage in WUSTL-EHMS-2020 (F1 1.00 → 0.71 without it), bound exceeded under drift until recalibration, slow attacks evade cheaply. All reported below. |
+| **Engineering** | Live sentinel, tiered response with MFA approval, hash-chained audit log, signed models, 123 backend tests and 109 frontend tests in CI. |
+
+**Stack:** Python · XGBoost · Random Forest · Isolation Forest · scikit-learn · SHAP · conformal prediction · Flask · React + TypeScript dashboard · SQLite · Docker · OpenEMR / FHIR · GitHub Actions
+
 ---
 
 ## Contents
@@ -170,10 +183,11 @@ Failed logins and chart views in OpenEMR then appear on the dashboard like the w
 ### Tests
 
 ```bash
-python3 -m pytest -q
+python3 -m pytest -q                 # 123 backend tests
+cd frontend && npm test              # 109 frontend tests (Vitest)
 ```
 
-GitHub Actions trains the models and runs the full suite on every push.
+GitHub Actions trains the models and runs both suites, plus dependency audits, on every push.
 
 ---
 
@@ -191,7 +205,7 @@ GitHub Actions trains the models and runs the full suite on every push.
 | Black-box attacker (synthetic) | `python3 ml/experiments/blackbox_attacker.py --seed 0` (seeds 0-5, then `--aggregate`) | `evaluation/BLACKBOX_ATTACKER.md` |
 | Baselines and ablations (synthetic) | `python3 ml/experiments/baselines_ablation.py --seeds 5` | `evaluation/BASELINES.md` |
 | Deception gate vs population size | `python3 ml/experiments/gate_scaling.py run --sizes 120 300 600 1200 --seeds 8` then `cert`, `report` | `evaluation/GATE_SCALING.md` |
-| Random Forest vs XGBoost, average | `python3 ml/experiments/rf_vs_xgb.py` and `ml/experiments/ensemble_avg.py` | `evaluation/RF_VS_XGB.md`, `MODEL_CHOICE.md` |
+| Random Forest vs XGBoost, average | `python3 ml/experiments/rf_vs_xgb.py` and `ml/experiments/ensemble_avg.py` | `evaluation/RF_VS_XGB.md`, `evaluation/MODEL_CHOICE.md` |
 | Unsupervised layer variants | `python3 ml/experiments/unsupervised_layer.py` | `evaluation/UNSUPERVISED_LAYER.md` |
 | OpenEMR end to end | see "Protecting a real EHR"; `python3 ml/experiments/openemr_eval.py --minutes 20 --warmup 60` | `evaluation/OPENEMR.md` |
 
@@ -209,7 +223,7 @@ SentiHealth/
 ├── core/           live sentinel, response engine, incidents, review queue
 ├── ml/             features, training, scoring, conformal deception gate
 │   ├── datasets/       public-benchmark loaders (CERT r4.2, WUSTL-EHMS-2020)
-│   └── experiments/    deception-guarantee experiment
+│   └── experiments/    deception gate, baselines, adaptive and black-box attackers, OpenEMR evaluation
 ├── deception/      decoy records and noise (Mirage)
 ├── security/       sessions, signed events, audit-chain anchoring, secrets
 ├── privacy/        pseudonymisation, crypto-shredding

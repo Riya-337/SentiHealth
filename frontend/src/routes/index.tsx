@@ -207,12 +207,19 @@ type Stage = "login" | "otp" | "granted" | "suspended";function LoginPage() {
       setStage("suspended");
     }
     // first run: the admin password is still the default -> send the user to the setup wizard
+    // If no backend answers (for example the frontend-only public deployment), offer the labelled demo at once.
     apiFetch("/api/setup/status")
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => {
+        if (!isJsonResponse(r)) {
+          setBackendDown(true);
+          return null;
+        }
+        return r.ok ? r.json() : null;
+      })
       .then((d: { needs_setup?: boolean } | null) => {
         if (d?.needs_setup) router.navigate({ to: "/setup" });
       })
-      .catch(() => {});
+      .catch(() => setBackendDown(true));
   }, [router]);
 
   useEffect(() => {
