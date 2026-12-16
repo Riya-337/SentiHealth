@@ -6,6 +6,9 @@
 ![Python](https://img.shields.io/badge/Python-3.12%2B-blue?logo=python&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
+**[▶ Live demo](https://unisyshealth.vercel.app/)**: on the sign-in page, click **Open demo instead** to explore the dashboard
+with simulated data, no account needed. (Free hosting: the first visit after a quiet spell can take a moment to load.)
+
 SentiHealth watches activity on a hospital EHR (electronic health record) server, scores every user and IP with calibrated machine-learning models, and responds in proportion to the risk: logging, throttling, account locks, or blocking after an administrator approves with MFA. Every action goes into a tamper-evident audit log.
 
 Its research contribution is **safety-bounded deception**. Serving fake patient records to an attacker is a strong defence, but serving them to a clinician by mistake can harm a patient. SentiHealth decides when to deceive with a per-role conformal gate that bounds, for every staff role with enough calibration sessions (about 99 for α = 1 %; with fewer the gate switches itself off for that role), the probability that a legitimate session is deceived by α (for example 1 %), as long as each role's behaviour stays comparable to its calibration period. Measured with time-ordered calibration the bound is slightly exceeded for sessions outside the calibration mix (weekends, off-hours); [`evaluation/GATE_RECALIBRATION.md`](evaluation/GATE_RECALIBRATION.md) shows why and the fix (role x day-type groups and a 0.7 margin). The experiments test that condition, including where it fails.
